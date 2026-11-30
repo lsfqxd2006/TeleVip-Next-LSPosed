@@ -46,16 +46,3 @@ jobs:
         with:
           body_path: /tmp/release-notes.md
           files: app/build/outputs/release-assets/*.apk
-
-      - name: Publish to Xposed Modules Repo
-        if: steps.build.outputs.has_release_signing == 'true'
-        env:
-          XPOSED_REPO_TOKEN: ${{ secrets.XPOSED_REPO_TOKEN }}
-        run: python3 .github/scripts/publish_xposed_repo.py
-
-      - name: Notify Telegram Channel
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          HAS_RELEASE_SIGNING: ${{ steps.build.outputs.has_release_signing }}
-        run: python3 .github/scripts/notify_telegram.py
