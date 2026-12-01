@@ -7,7 +7,6 @@ public class Keys {
     public static final String InputMessageId = "InputMessageId";
     public static final String Done = "Done";
     public static final String Cancel = "Cancel";
-    public static final String GhostMode = "GhostMode";
     public static final String HideSeen = "HideSeen";
     public static final String HideStoryView = "HideStoryView";
     public static final String HideTyping = "HideTyping";
@@ -59,6 +58,8 @@ public class Keys {
     public static final String MediaSettings = "MediaSettings";
     public static final String OtherFeaturesSettings = "OtherFeaturesSettings";
     public static final String FixTLError = "FixTLError";
+    public static final String ShowForwardedDate = "ShowForwardedDate";
+    public static final String ShowForwardedDateDesc = "ShowForwardedDateDesc";
     public static final String ShowMessageID = "ShowMessageID";
     public static final String DownloadSpeed = "DownloadSpeed";
     public static final String UploadSpeed = "UploadSpeed";
@@ -121,8 +122,6 @@ public class Keys {
     public static final String GregorianMonthNovember = "GregorianMonthNovember";
     public static final String GregorianMonthDecember = "GregorianMonthDecember";
     public static final String ShowUserID = "ShowUserID";
-    public static final String Open = "Open";
-    public static final String OpenGhostMode = "OpenGhostMode";
     public static final String HideSeenPrivateChat = "HideSeenPrivateChat";
     public static final String HideSeenChannel = "HideSeenChannel";
     public static final String ApproximateCreationDate = "ApproximateCreationDate";
@@ -145,6 +144,8 @@ public class Keys {
     public static final String CopyAttrLinks = "CopyAttrLinks";
     public static final String CopyAttrStyleLayout = "CopyAttrStyleLayout";
     public static final String CopyAttrPrefix = "CopyAttrPrefix";
+    public static final String CopyAttrPrefixForwarded = "CopyAttrPrefixForwarded";
+    public static final String CopyAttrPrefixFrom = "CopyAttrPrefixFrom";
     public static final String CopyAttrPrefixNone = "CopyAttrPrefixNone";
     public static final String CopyAttrStyle = "CopyAttrStyle";
     public static final String CopyAttrStyleItalic = "CopyAttrStyleItalic";
@@ -269,12 +270,32 @@ public class Keys {
     public static final String UpdateCheckFailed = "UpdateCheckFailed";
     public static final String UpdateInstalledTitle = "UpdateInstalledTitle";
     public static final String UpdateInstalledSubtitle = "UpdateInstalledSubtitle";
+    public static final String UpdateNoChangelog = "UpdateNoChangelog";
     public static final String UpdateRestartAction = "UpdateRestartAction";
     public static final String UpdateSignatureMismatch = "UpdateSignatureMismatch";
+    public static final String UpdateWhatsNew = "UpdateWhatsNew";
     public static final String UpdateAllowUnknownSources = "UpdateAllowUnknownSources";
     public static final String ProfileCreatedSelfHint = "ProfileCreatedSelfHint";
     public static final String ProfileCreatedOtherHint = "ProfileCreatedOtherHint";
     public static final String ProfileJoinedChatHint = "ProfileJoinedChatHint";
     public static final String ProfileCreatedChatSelfHint = "ProfileCreatedChatSelfHint";
     public static final String ProfileCreatedChatHint = "ProfileCreatedChatHint";
+    public static final String MediaFileSizeTypes = "MediaFileSizeTypes";
+    public static final String MediaFileSizePhoto = "ShowMediaFileSizePhoto";
+    public static final String MediaFileSizeVideo = "ShowMediaFileSizeVideo";
+    public static final String MediaFileSizeRoundVideo = "ShowMediaFileSizeRoundVideo";
+    public static final String MediaFileSizeGif = "ShowMediaFileSizeGif";
+    public static final String MediaFileSizeDocument = "ShowMediaFileSizeDocument";
+    public static final String MediaFileSizeMusic = "ShowMediaFileSizeMusic";
+    public static final String MediaFileSizeVoice = "ShowMediaFileSizeVoice";
+    public static final String MediaFileSizeHint = "ShowMediaFileSizeHint";
+    public static final String MediaFileSizePreview = "ShowMediaFileSizePreview";
+    public static final String MediaFileSizeOn = "ShowMediaFileSizeOn";
+    public static final String MediaFileSizeOff = "ShowMediaFileSizeOff";
+    public static final String SupportedClientsTitle = "SupportedClientsTitle";
+    public static final String SupportedClientsSubtitle = "SupportedClientsSubtitle";
+    public static final String SupportedClientsOfficial = "SupportedClientsOfficial";
+    public static final String SupportedClientsThirdParty = "SupportedClientsThirdParty";
+    public static final String SupportedClientsAuto = "SupportedClientsAuto";
+    public static final String SupportedClientsUpTo = "SupportedClientsUpTo";
 }

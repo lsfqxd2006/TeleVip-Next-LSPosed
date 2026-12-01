@@ -564,6 +564,43 @@ final class CoreMappingResolver {
                     }
                 }
                 ctx.addMethod("ChatActivity", "fillMessageMenu", fillMenuName);
+                String getMsgTypeName = scanner.findMethodByString(chatActDesc, "attheme", false, "I", msgObjDesc);
+                if (getMsgTypeName == null) {
+                    getMsgTypeName = scanner.findMethodByString(chatActDesc, "/xml", false, "I", msgObjDesc);
+                }
+                if (getMsgTypeName == null && fillMenuName != null && fillMenuParams != null) {
+                    String resolvedIsVoice = ctx.methodMap.get("MessageObject#isVoice");
+                    String firstIntCandidate = null;
+                    for (DexScanner.MethodRef mr : scanner.getCalledMethodsInMethod(
+                            chatActDesc, fillMenuName, fillMenuParams, chatActDesc)) {
+                        if ("I".equals(mr.returnDesc) && mr.paramDescs.length == 1
+                                && msgObjDesc.equals(mr.paramDescs[0])) {
+                            if (firstIntCandidate == null) {
+                                firstIntCandidate = mr.name;
+                            }
+                            if (resolvedIsVoice != null) {
+                                boolean callsIsVoice = false;
+                                for (DexScanner.MethodRef inner : scanner.getCalledMethodsInMethod(
+                                        chatActDesc, mr.name, new String[]{msgObjDesc}, msgObjDesc)) {
+                                    if (resolvedIsVoice.equals(inner.name)) {
+                                        callsIsVoice = true;
+                                        break;
+                                    }
+                                }
+                                if (callsIsVoice) {
+                                    getMsgTypeName = mr.name;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (getMsgTypeName == null) {
+                        getMsgTypeName = firstIntCandidate;
+                    }
+                }
+                if (getMsgTypeName != null) {
+                    ctx.addMethod("ChatActivity", "getMessageType", getMsgTypeName);
+                }
                 boolean ttlObf = !MappingContext.hasFieldNamed(scanner, DexScanner.javaToDesc(ClassNames.MESSAGE), "ttl");
                 for (DexScanner.MethodInfo m : scanner.getMethods(chatActDesc)) {
                     if (!m.isStatic && !"V".equals(m.returnDesc)) {
@@ -1803,6 +1840,7 @@ final class CoreMappingResolver {
                 }
             }
             resolveChatMessageCellMediaOverlays(ctx, scanner, chatMsgCellDesc, msgObjDesc);
+            resolveChatMessageCellForwardHeader(ctx, scanner, chatMsgCellDesc, msgObjDesc);
             // Find ChatActivity$ChatMessageCellDelegate implementation on ChatActivity (largest didPressImage)
             boolean resolvedDelegateImpl = false;
             for (int pass = 0; pass < 2 && !resolvedDelegateImpl; pass++) {
@@ -1890,17 +1928,44 @@ final class CoreMappingResolver {
 
         DexScanner.MethodInfo musicDoc = null;
         DexScanner.MethodInfo voiceDoc = null;
+        // Pass 1: match "audio/flac" (specific to isMusicDocument; avoid 16-insn isVoiceWebDocument using "audio/ogg")
         for (DexScanner.MethodInfo m : methods) {
             if (!m.isStatic || !"Z".equals(m.returnDesc) || m.paramDescs.length != 1) {
                 continue;
             }
-            if (!docDesc.equals(m.paramDescs[0])
-                    && (m.paramDescs[0].length() <= 2 || msgDesc.equals(m.paramDescs[0]) || scanner.getFields(m.paramDescs[0]).size() < 8)) {
+            String param = m.paramDescs[0];
+            if (!docDesc.equals(param)
+                    && (param.length() <= 2 || !param.startsWith("L")
+                    || param.startsWith("Ljava/") || param.startsWith("Landroid/")
+                    || msgDesc.equals(param) || scanner.getFields(param).size() < 8)) {
                 continue;
             }
-            if (m.usesString("audio/flac") || m.usesString("audio/ogg")) {
-                if (musicDoc == null || m.getInsnsSize() < musicDoc.getInsnsSize()) {
+            if (m.usesString("audio/flac")) {
+                if (musicDoc == null
+                        || (docDesc.equals(param) && !docDesc.equals(musicDoc.paramDescs[0]))
+                        || (docDesc.equals(param) == docDesc.equals(musicDoc.paramDescs[0])
+                        && m.getInsnsSize() < musicDoc.getInsnsSize())) {
                     musicDoc = m;
+                }
+            }
+        }
+        // Pass 2: fallback to "audio/ogg" with size >= 40 to skip small WebFile helpers
+        if (musicDoc == null) {
+            for (DexScanner.MethodInfo m : methods) {
+                if (!m.isStatic || !"Z".equals(m.returnDesc) || m.paramDescs.length != 1) {
+                    continue;
+                }
+                String param = m.paramDescs[0];
+                if (!docDesc.equals(param)
+                        && (param.length() <= 2 || !param.startsWith("L")
+                        || param.startsWith("Ljava/") || param.startsWith("Landroid/")
+                        || msgDesc.equals(param) || scanner.getFields(param).size() < 8)) {
+                    continue;
+                }
+                if (m.getInsnsSize() >= 40 && m.usesString("audio/ogg")) {
+                    if (musicDoc == null || m.getInsnsSize() < musicDoc.getInsnsSize()) {
+                        musicDoc = m;
+                    }
                 }
             }
         }
@@ -1947,6 +2012,32 @@ final class CoreMappingResolver {
 
         String musicMsg = findSmallestBoolCaller(ctx, scanner, msgObjDesc, methods, true, msgDesc,
                 musicDoc != null ? musicDoc.name : null);
+        if (musicMsg == null && musicDoc != null) {
+            DexScanner.MethodInfo bestMusicMsg = null;
+            for (DexScanner.MethodInfo m : methods) {
+                if (!m.isStatic || !"Z".equals(m.returnDesc) || m.paramDescs.length != 1) {
+                    continue;
+                }
+                String param = m.paramDescs[0];
+                if (!param.startsWith("L") || param.startsWith("Ljava/") || param.startsWith("Landroid/")
+                        || docDesc.equals(param)) {
+                    continue;
+                }
+                for (DexScanner.MethodRef mr : scanner.getCalledMethodsInMethod(
+                        msgObjDesc, m.name, m.paramDescs, msgObjDesc)) {
+                    if (musicDoc.name.equals(mr.name)) {
+                        if (bestMusicMsg == null || m.getInsnsSize() < bestMusicMsg.getInsnsSize()) {
+                            bestMusicMsg = m;
+                        }
+                        break;
+                    }
+                }
+            }
+            if (bestMusicMsg != null) {
+                musicMsg = bestMusicMsg.name;
+                msgDesc = bestMusicMsg.paramDescs[0];
+            }
+        }
         String voiceMsg = findSmallestBoolCaller(ctx, scanner, msgObjDesc, methods, true, msgDesc,
                 voiceDoc != null ? voiceDoc.name : null);
 
@@ -1957,6 +2048,30 @@ final class CoreMappingResolver {
         String isVoiceName = findSmallestBoolCaller(ctx, scanner, msgObjDesc, methods, false, null, voiceMsg);
         if (isVoiceName != null) {
             ctx.addMethod("MessageObject", "isVoice", isVoiceName);
+        }
+        String resolvedIsVoice = ctx.methodMap.get("MessageObject#isVoice");
+        if (resolvedIsVoice != null || voiceMsg != null) {
+            DexScanner.MethodInfo bestVoiceOnce = null;
+            for (DexScanner.MethodInfo m : methods) {
+                if (m.isStatic || !"Z".equals(m.returnDesc) || m.paramDescs.length != 0
+                        || m.getInsnsSize() > 80 || !m.containsConstInt(0x7FFFFFFF)) {
+                    continue;
+                }
+                for (DexScanner.MethodRef mr : scanner.getCalledMethodsInMethod(
+                        msgObjDesc, m.name, m.paramDescs, msgObjDesc)) {
+                    boolean matchesVoice = (resolvedIsVoice != null && resolvedIsVoice.equals(mr.name))
+                            || (voiceMsg != null && voiceMsg.equals(mr.name));
+                    if (matchesVoice) {
+                        if (bestVoiceOnce == null || m.getInsnsSize() < bestVoiceOnce.getInsnsSize()) {
+                            bestVoiceOnce = m;
+                        }
+                        break;
+                    }
+                }
+            }
+            if (bestVoiceOnce != null) {
+                ctx.addMethod("MessageObject", "isVoiceOnce", bestVoiceOnce.name);
+            }
         }
     }
 
@@ -2919,16 +3034,20 @@ final class CoreMappingResolver {
             ctx.addClass(ClassNames.IMAGE_RECEIVER, imageReceiverDesc);
 
             for (DexScanner.FieldInfo f : scanner.getFields(chatMsgCellDesc)) {
-                if (!f.isStatic && imageReceiverDesc.equals(f.typeDesc) && "photoImage".equals(f.name)) {
+                if (!f.isStatic && isImageReceiverOrSubclass(scanner, f.typeDesc, imageReceiverDesc)
+                        && "photoImage".equals(f.name)) {
                     photoImageField = f.name;
                     break;
                 }
+            }
+            if (photoImageField == null) {
+                photoImageField = findPhotoImageFieldFromGetter(scanner, chatMsgCellDesc, imageReceiverDesc);
             }
             if (photoImageField == null && drawOverlaysMeth != null) {
                 Map<String, Integer> irReads = new HashMap<>();
                 for (DexScanner.FieldInfo rf : scanner.getReadInstanceFieldsInMethod(
                         chatMsgCellDesc, drawOverlaysMeth.name, drawOverlaysMeth.paramDescs, chatMsgCellDesc)) {
-                    if (imageReceiverDesc.equals(rf.typeDesc)) {
+                    if (isImageReceiverOrSubclass(scanner, rf.typeDesc, imageReceiverDesc)) {
                         Integer c = irReads.get(rf.name);
                         irReads.put(rf.name, c == null ? 1 : c + 1);
                     }
@@ -2967,6 +3086,157 @@ final class CoreMappingResolver {
                 break;
             }
         }
+        resolveChatMessageCellAudioDuration(ctx, scanner, chatMsgCellDesc);
+    }
+
+    private static String findPhotoImageFieldFromGetter(
+            DexScanner scanner, String chatMsgCellDesc, String imageReceiverDesc) {
+        String strictSubclassMatch = null;
+        for (DexScanner.MethodInfo m : scanner.getMethods(chatMsgCellDesc)) {
+            if (m.isStatic || m.paramDescs.length != 0) continue;
+            if ("getPhotoImage".equals(m.name)) {
+                for (DexScanner.FieldInfo rf : scanner.getReadInstanceFieldsInMethod(
+                        chatMsgCellDesc, m.name, m.paramDescs, chatMsgCellDesc)) {
+                    if (isImageReceiverOrSubclass(scanner, rf.typeDesc, imageReceiverDesc)) {
+                        return rf.name;
+                    }
+                }
+            }
+            if (strictSubclassMatch == null
+                    && imageReceiverDesc.equals(m.returnDesc)
+                    && m.getInsnsSize() <= 5) {
+                List<DexScanner.FieldInfo> reads = scanner.getReadInstanceFieldsInMethod(
+                        chatMsgCellDesc, m.name, m.paramDescs, chatMsgCellDesc);
+                if (reads.size() == 1) {
+                    DexScanner.FieldInfo rf = reads.get(0);
+                    if (!imageReceiverDesc.equals(rf.typeDesc)
+                            && scanner.isSubclassOf(rf.typeDesc, imageReceiverDesc)) {
+                        strictSubclassMatch = rf.name;
+                    }
+                }
+            }
+        }
+        return strictSubclassMatch;
+    }
+
+    private static boolean isImageReceiverOrSubclass(
+            DexScanner scanner, String typeDesc, String imageReceiverDesc) {
+        if (typeDesc == null || imageReceiverDesc == null) return false;
+        return imageReceiverDesc.equals(typeDesc) || scanner.isSubclassOf(typeDesc, imageReceiverDesc);
+    }
+
+    private static void resolveChatMessageCellAudioDuration(
+            MappingContext ctx,
+            DexScanner scanner,
+            String chatMsgCellDesc) {
+        if (chatMsgCellDesc == null) return;
+        DexScanner.MethodInfo uPmpMethod = null;
+        for (DexScanner.MethodInfo m : scanner.getMethods(chatMsgCellDesc)) {
+            if (m.isStatic || !"V".equals(m.returnDesc) || m.paramDescs.length != 0) continue;
+            if ("updatePlayingMessageProgress".equals(m.name)) {
+                uPmpMethod = m;
+                break;
+            }
+            int insns = m.getInsnsSize();
+            if (insns < 250 || insns > 1600) continue;
+            int slCalls = 0;
+            int ceilCalls = 0;
+            int helperCalls = 0;
+            for (DexScanner.MethodRef r : scanner.getCalledMethodsInMethod(chatMsgCellDesc, m.name, m.paramDescs, null)) {
+                if ("Landroid/text/StaticLayout;".equals(r.ownerDesc) && "<init>".equals(r.name)) {
+                    slCalls++;
+                } else if ("Ljava/lang/Math;".equals(r.ownerDesc) && "ceil".equals(r.name)) {
+                    ceilCalls++;
+                } else if (chatMsgCellDesc.equals(r.ownerDesc)
+                        && r.paramDescs.length == 2
+                        && "Ljava/lang/String;".equals(r.paramDescs[0])
+                        && "Landroid/text/TextPaint;".equals(r.paramDescs[1])) {
+                    helperCalls++;
+                }
+            }
+            if ((slCalls >= 3 && ceilCalls >= 3) || helperCalls >= 2) {
+                uPmpMethod = m;
+            }
+        }
+        if (uPmpMethod == null) return;
+        ctx.addMethod("ChatMessageCell", "updatePlayingMessageProgress", uPmpMethod.name);
+
+        Map<String, Integer> slWrites = new HashMap<>();
+        Map<String, Integer> intWrites = new HashMap<>();
+        String[] emptyParams = new String[0];
+        collectDurationFieldWrites(scanner, chatMsgCellDesc, uPmpMethod.name, emptyParams, slWrites, intWrites);
+        if (slWrites.isEmpty()) {
+            for (DexScanner.MethodRef r : scanner.getCalledMethodsInMethod(chatMsgCellDesc, uPmpMethod.name, emptyParams, chatMsgCellDesc)) {
+                if (r.paramDescs.length == 2
+                        && "Ljava/lang/String;".equals(r.paramDescs[0])
+                        && "Landroid/text/TextPaint;".equals(r.paramDescs[1])) {
+                    collectDurationFieldWrites(scanner, chatMsgCellDesc, r.name, r.paramDescs, slWrites, intWrites);
+                }
+            }
+        }
+
+        String durationLayout = pickTopField(slWrites, 2, "durationLayout");
+        if (durationLayout == null) {
+            durationLayout = findNamedInstanceField(scanner, chatMsgCellDesc, "Landroid/text/StaticLayout;", "durationLayout");
+        }
+        if (durationLayout != null) {
+            ctx.addField("ChatMessageCell", "durationLayout", durationLayout);
+        }
+
+        String timeWidthAudio = pickTopField(intWrites, 2, "timeWidthAudio");
+        if (timeWidthAudio == null) {
+            timeWidthAudio = findNamedInstanceField(scanner, chatMsgCellDesc, "I", "timeWidthAudio");
+        }
+        if (timeWidthAudio != null) {
+            ctx.addField("ChatMessageCell", "timeWidthAudio", timeWidthAudio);
+        }
+    }
+
+    private static void collectDurationFieldWrites(
+            DexScanner scanner,
+            String classDesc,
+            String methodName,
+            String[] paramDescs,
+            Map<String, Integer> slWrites,
+            Map<String, Integer> intWrites) {
+        for (DexScanner.FieldInfo wf : scanner.getWrittenFieldsInMethod(classDesc, methodName, paramDescs, classDesc)) {
+            if ("Landroid/text/StaticLayout;".equals(wf.typeDesc)) {
+                Integer c = slWrites.get(wf.name);
+                slWrites.put(wf.name, c == null ? 1 : c + 1);
+            } else if ("I".equals(wf.typeDesc)) {
+                Integer c = intWrites.get(wf.name);
+                intWrites.put(wf.name, c == null ? 1 : c + 1);
+            }
+        }
+    }
+
+    private static String pickTopField(Map<String, Integer> counts, int minCount, String preferredName) {
+        if (preferredName != null && counts.containsKey(preferredName)) {
+            return preferredName;
+        }
+        String bestName = null;
+        int bestCount = 0;
+        for (Map.Entry<String, Integer> entry : counts.entrySet()) {
+            int count = entry.getValue();
+            if (count >= minCount && count > bestCount) {
+                bestCount = count;
+                bestName = entry.getKey();
+            }
+        }
+        return bestName;
+    }
+
+    private static String findNamedInstanceField(
+            DexScanner scanner,
+            String classDesc,
+            String typeDesc,
+            String fieldName) {
+        for (DexScanner.FieldInfo f : scanner.getFields(classDesc)) {
+            if (!f.isStatic && typeDesc.equals(f.typeDesc) && fieldName.equals(f.name)) {
+                return f.name;
+            }
+        }
+        return null;
     }
 
     private static DexScanner.MethodInfo findDrawOverlaysMethod(DexScanner scanner, String chatMsgCellDesc) {
@@ -3049,6 +3319,53 @@ final class CoreMappingResolver {
             }
         }
         return null;
+    }
+
+    private static void resolveChatMessageCellForwardHeader(
+            MappingContext ctx,
+            DexScanner scanner,
+            String chatMsgCellDesc,
+            String msgObjDesc) {
+        if (chatMsgCellDesc == null || msgObjDesc == null) return;
+
+        String slArrField = scanner.findSingleField(chatMsgCellDesc, false, "[Landroid/text/StaticLayout;");
+        if (slArrField != null) {
+            ctx.addField("ChatMessageCell", "forwardedNameLayout", slArrField);
+        }
+
+        DexScanner.MethodInfo fwdTextMeth = null;
+        for (DexScanner.MethodInfo m : scanner.getMethods(chatMsgCellDesc)) {
+            if (!m.isStatic && "Ljava/lang/String;".equals(m.returnDesc)
+                    && m.paramDescs.length == 1 && msgObjDesc.equals(m.paramDescs[0])) {
+                if (m.usesString("PsaMessage_") || m.usesString("PsaMessageDefault")
+                        || "getForwardedMessageText".equals(m.name)) {
+                    fwdTextMeth = m;
+                    break;
+                }
+            }
+        }
+        if (fwdTextMeth == null) return;
+
+        ctx.addMethod("ChatMessageCell", "getForwardedMessageText", fwdTextMeth.name);
+        for (DexScanner.FieldInfo rf : scanner.getReadInstanceFieldsInMethod(
+                chatMsgCellDesc, fwdTextMeth.name, fwdTextMeth.paramDescs, chatMsgCellDesc)) {
+            if ("Z".equals(rf.typeDesc)) {
+                ctx.addField("ChatMessageCell", "hasPsaHint", rf.name);
+                break;
+            }
+        }
+
+        String msgDesc = ctx.resolvedDescOrRaw(ClassNames.MESSAGE);
+        if (msgDesc != null) {
+            List<DexScanner.FieldInfo> readMsgFields = scanner.getReadInstanceFieldsInMethod(
+                    chatMsgCellDesc, fwdTextMeth.name, fwdTextMeth.paramDescs, msgDesc);
+            if (!readMsgFields.isEmpty()) {
+                DexScanner.FieldInfo fwdFromField = readMsgFields.get(0);
+                String tlObjDesc = ctx.resolvedDescOrRaw(ClassNames.TL_OBJECT);
+                TgnetMappingResolver.resolveMessageFwdHeader(
+                        ctx, scanner, msgDesc, tlObjDesc, fwdFromField.name, fwdFromField.typeDesc);
+            }
+        }
     }
 
 }
