@@ -33,7 +33,7 @@ import com.magiii.televipnext.language.Keys;
 import com.magiii.televipnext.language.Translator;
 import com.magiii.televipnext.logging.Logger;
 import com.magiii.televipnext.obfuscate.Obfuscate;
-import com.magiii.televipnext.settings.ui.GlassDialog;
+import com.magiii.televipnext.settings.ui.UiDialog;
 import com.magiii.televipnext.utils.Utils;
 import com.magiii.televipnext.virtuals.ActionBar.Theme;
 import com.magiii.televipnext.virtuals.ui.Components.UItem;
@@ -267,7 +267,7 @@ public final class NativeFeatureNavigator {
     // Presenting on LaunchActivity
     // =========================================================================
 
-    private static boolean presentFragment(
+    public static boolean presentFragment(
             Activity activity, Object fragment, boolean removeLast, boolean forceWithoutAnimation) {
         Class<?> baseFragCls = resolveBaseFragmentClass();
         Class<?> actCls = activity.getClass();
@@ -512,7 +512,7 @@ public final class NativeFeatureNavigator {
 
     private static void showNagramHiddenFeatureDialog(
             Activity activity, NativeFeatureTarget target, String clientName) {
-        new GlassDialog.Builder(activity)
+        new UiDialog.Builder(activity)
                 .setTitle(Translator.get(Keys.NagramHiddenFeatureTitle))
                 .setMessage(Translator.get(Keys.NagramHiddenFeatureMessage))
                 .setNegativeButton(Translator.get(Keys.Cancel), null)

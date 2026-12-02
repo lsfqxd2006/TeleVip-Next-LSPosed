@@ -8,7 +8,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.graphics.Color;
-import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -20,9 +19,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewOutlineProvider;
-import android.view.Window;
-import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -36,7 +32,6 @@ import com.magiii.televipnext.Configs.ConfigPreferences;
 import com.magiii.televipnext.language.Keys;
 import com.magiii.televipnext.language.Translator;
 import com.magiii.televipnext.logging.Logger;
-import com.magiii.televipnext.settings.controller.SettingsController;
 import com.magiii.televipnext.updater.UpdateManager;
 import com.magiii.televipnext.utils.JsonAssetReader;
 import com.magiii.televipnext.utils.Utils;
@@ -55,7 +50,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Liquid Glass Credits & About bottom sheet with module/client versions,
+ * Credits & About bottom sheet with module/client versions,
  * update controls, language selector, and data-driven sections from {@code assets/credits.json}.
  */
 public final class CreditsSheet {
@@ -72,136 +67,17 @@ public final class CreditsSheet {
 
     private CreditsSheet() {}
 
-    static final class SheetScaffold {
-        final Dialog dialog;
-        final FrameLayout scrim;
-        final LinearLayout sheet;
-        final LinearLayout content;
-
-        SheetScaffold(Dialog dialog, FrameLayout scrim, LinearLayout sheet, LinearLayout content) {
-            this.dialog = dialog;
-            this.scrim = scrim;
-            this.sheet = sheet;
-            this.content = content;
-        }
-
-        void present(Activity activity, boolean light) {
-            dialog.setContentView(scrim);
-            GlassDesign.configureEdgeToEdgeSheetDialog(dialog, light);
-            sheet.setTranslationY(dp(activity, 44));
-            sheet.setAlpha(0f);
-            dialog.show();
-            GlassDesign.applySheetSystemBarAppearance(dialog, light);
-            sheet.animate()
-                    .translationY(0f)
-                    .alpha(1f)
-                    .setDuration(220)
-                    .setInterpolator(new DecelerateInterpolator(2.2f))
-                    .start();
-        }
+    public static void show(Context ctx) {
+        show(ctx, null);
     }
 
-    static SheetScaffold createSheetScaffold(
-            Activity activity,
-            GlassDesign.Palette p,
-            Typeface mediumTf,
-            String title,
-            float maxHeightRatio,
-            int maxHeightDp) {
-        Dialog dialog = new Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar);
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-
-        FrameLayout scrim = new FrameLayout(activity);
-        scrim.setLayoutDirection(Translator.isRtl() ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        scrim.setLayoutParams(new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        scrim.setOnClickListener(v -> dialog.dismiss());
-
-        int screenH = activity.getResources().getDisplayMetrics().heightPixels;
-        int maxSheetH = Math.min((int) (screenH * maxHeightRatio), dp(activity, maxHeightDp));
-        float topRadius = dp(activity, 28);
-
-        LinearLayout sheet = new LinearLayout(activity) {
-            @Override
-            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                int mode = MeasureSpec.getMode(heightMeasureSpec);
-                int size = MeasureSpec.getSize(heightMeasureSpec);
-                int capped = (mode == MeasureSpec.UNSPECIFIED) ? maxSheetH : Math.min(size, maxSheetH);
-                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(capped, MeasureSpec.AT_MOST));
-            }
-        };
-        sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setClickable(true);
-        sheet.setBackground(GlassDesign.createAuroraBackground(p));
-        sheet.setOutlineProvider(new ViewOutlineProvider() {
-            @Override
-            public void getOutline(View view, Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight() + Math.round(topRadius), topRadius);
-            }
-        });
-        sheet.setClipToOutline(true);
-        scrim.addView(sheet, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
-
-        View handle = new View(activity);
-        GradientDrawable handleBg = new GradientDrawable();
-        handleBg.setColor(p.light ? Color.argb(42, 15, 23, 42) : Color.argb(56, 255, 255, 255));
-        handleBg.setCornerRadius(dp(activity, 2));
-        handle.setBackground(handleBg);
-        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(activity, 36), dp(activity, 4));
-        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
-        handleLp.topMargin = dp(activity, 10);
-        handleLp.bottomMargin = dp(activity, 10);
-        sheet.addView(handle, handleLp);
-
-        LinearLayout topBar = new LinearLayout(activity);
-        topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams topBarLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        topBarLp.setMargins(dp(activity, 14), 0, dp(activity, 14), dp(activity, 10));
-        sheet.addView(topBar, topBarLp);
-
-        topBar.addView(new View(activity), new LinearLayout.LayoutParams(dp(activity, 32), dp(activity, 32)));
-
-        TextView titleTv = new TextView(activity);
-        titleTv.setText(title);
-        titleTv.setTextColor(p.textPrimary);
-        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
-        titleTv.setTypeface(mediumTf);
-        titleTv.setGravity(Gravity.CENTER);
-        titleTv.setSingleLine(true);
-        topBar.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        ImageView closeBtn = GlassDesign.createCloseCircleButton(activity, p, dialog::dismiss);
-        topBar.addView(closeBtn, new LinearLayout.LayoutParams(dp(activity, 32), dp(activity, 32)));
-
-        ScrollView scroll = new ScrollView(activity);
-        scroll.setVerticalScrollBarEnabled(false);
-        scroll.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
-        sheet.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        LinearLayout content = new LinearLayout(activity);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(activity, 14), dp(activity, 2), dp(activity, 14), getNavBarHeight(activity) + dp(activity, 22));
-        scroll.addView(content, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        return new SheetScaffold(dialog, scrim, sheet, content);
-    }
-
-    public static void show(Context ctx, SettingsController controller) {
-        show(ctx, controller, null);
-    }
-
-    public static void show(Context ctx, SettingsController controller, Runnable onSettingsChanged) {
+    public static void show(Context ctx, Runnable onSettingsChanged) {
         Activity activity = ctx instanceof Activity ? (Activity) ctx : Utils.getCurrentActivity();
         if (activity == null) return;
 
         try {
             boolean light = Theme.isLight();
-            GlassDesign.Palette p = GlassDesign.Palette.of(light);
+            UiDesign.Palette p = UiDesign.Palette.of(light);
             Typeface mediumTf = Typeface.create("sans-serif-medium", Typeface.NORMAL);
             Typeface boldTf = Typeface.DEFAULT_BOLD;
             Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -209,9 +85,9 @@ public final class CreditsSheet {
             UpdateManager.Listener[] updateListenerHolder = new UpdateManager.Listener[1];
             ContributorsRepository.Listener[] contribListenerHolder = new ContributorsRepository.Listener[1];
 
-            SheetScaffold scaffold = createSheetScaffold(
+            UiBottomSheet sheet = UiBottomSheet.create(
                     activity, p, mediumTf, Translator.get(Keys.CreditsTitle), 0.86f, 720);
-            Dialog dialog = scaffold.dialog;
+            Dialog dialog = sheet.dialog;
             dialog.setOnDismissListener(d -> {
                 if (updateListenerHolder[0] != null) {
                     UpdateManager.removeListener(updateListenerHolder[0]);
@@ -228,81 +104,99 @@ public final class CreditsSheet {
             });
 
             // Floating toast overlay
-            TextView toastView = attachToastOverlay(activity, scaffold.scrim);
+            TextView toastView = sheet.attachToastOverlay();
 
-            LinearLayout content = scaffold.content;
-            JSONObject json = loadCreditsData();
-            String appName = json.optString("name", "TeleVip Next");
-            String tagline = resolveLocalized(json, "taglineKey", "tagline", Translator.get(Keys.CreditsTagline));
+            final LinearLayout content = sheet.content;
+            final JSONObject json = loadCreditsData();
+            final String appName = json.optString("name", "TeleVip Next");
+            final List<JSONObject> specialThanks = collectSpecialThanks(json.optJSONArray("specialThanks"));
+            final Map<String, JSONObject> contributorMeta = collectContributorMeta(json.optJSONObject("contributorMeta"));
+            final JSONArray sections = json.optJSONArray("sections");
 
-            // 3a. Compact Identity & Client Environment Card
-            content.addView(buildHeroCard(activity, p, mediumTf, boldTf, appName, tagline, mainHandler, toastView, hideToastHolder));
-
-            // 3b. Updates Card (first options section)
-            View updatesCard = buildUpdatesCard(activity, p, mediumTf, updateListenerHolder);
-            LinearLayout.LayoutParams updatesLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            updatesLp.topMargin = dp(activity, 12);
-            content.addView(updatesCard, updatesLp);
-
-            // 3c. Experimental Card (unlock built-in client features)
-            View experimentalCard = buildExperimentalCard(activity, p, mediumTf, onSettingsChanged);
-            LinearLayout.LayoutParams expLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            expLp.topMargin = dp(activity, 12);
-            content.addView(experimentalCard, expLp);
-
-            // 3d. Language Card
-            View languageCard = buildLanguageCard(activity, p, mediumTf, dialog, controller, onSettingsChanged);
-            LinearLayout.LayoutParams langLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            langLp.topMargin = dp(activity, 12);
-            content.addView(languageCard, langLp);
-
-            // 3e. Supported Clients Card
-            View clientsCard = buildSupportedClientsCard(activity, p, mediumTf, boldTf);
-            LinearLayout.LayoutParams clientsLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            clientsLp.topMargin = dp(activity, 12);
-            content.addView(clientsCard, clientsLp);
-
-            // 3f. Data-driven Credits & Links sections + compact Contributors entry row
-            List<JSONObject> specialThanks = collectSpecialThanks(json.optJSONArray("specialThanks"));
-            Map<String, JSONObject> contributorMeta = collectContributorMeta(json.optJSONObject("contributorMeta"));
-            final FrameLayout contribSlot = new FrameLayout(activity);
-            LinearLayout.LayoutParams contribSlotLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            contribSlotLp.topMargin = dp(activity, 12);
-            content.addView(contribSlot, contribSlotLp);
-
-            JSONArray sections = json.optJSONArray("sections");
-            if (sections != null) {
-                for (int i = 0; i < sections.length(); i++) {
-                    JSONObject sec = sections.optJSONObject(i);
-                    if (sec == null) continue;
-                    View card = buildSectionCard(activity, p, mediumTf, boldTf, sec, dialog, null, controller);
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    lp.topMargin = dp(activity, 12);
-                    content.addView(card, lp);
+            final Runnable[] rebuildRootHolder = new Runnable[1];
+            rebuildRootHolder[0] = () -> {
+                if (updateListenerHolder[0] != null) {
+                    UpdateManager.removeListener(updateListenerHolder[0]);
+                    updateListenerHolder[0] = null;
                 }
-            }
-
-            populateContributorsEntrySlot(
-                    contribSlot, activity, p, mediumTf, boldTf,
-                    ContributorsRepository.getCached(), contributorMeta, specialThanks,
-                    ContributorsRepository.isLoading(), dialog, controller);
-            contribListenerHolder[0] = (contributors, loading) -> {
-                if (dialog.isShowing()) {
-                    populateContributorsEntrySlot(
-                            contribSlot, activity, p, mediumTf, boldTf,
-                            contributors, contributorMeta, specialThanks, loading, dialog, controller);
+                if (contribListenerHolder[0] != null) {
+                    ContributorsRepository.removeListener(contribListenerHolder[0]);
+                    contribListenerHolder[0] = null;
                 }
+                sheet.refreshLayoutDirection();
+                sheet.setRootHeader(Translator.get(Keys.CreditsTitle), null);
+                content.removeAllViews();
+
+                String tagline = resolveLocalized(json, "taglineKey", "tagline", Translator.get(Keys.CreditsTagline));
+
+                // 3a. Compact Identity & Client Environment Card
+                content.addView(buildHeroCard(activity, p, mediumTf, boldTf, appName, tagline, mainHandler, toastView, hideToastHolder));
+
+                // 3b. Updates Card (first options section)
+                View updatesCard = buildUpdatesCard(activity, p, mediumTf, updateListenerHolder);
+                LinearLayout.LayoutParams updatesLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                updatesLp.topMargin = dp(activity, 12);
+                content.addView(updatesCard, updatesLp);
+
+                // 3c. Experimental Card (unlock built-in client features)
+                View experimentalCard = buildExperimentalCard(activity, p, mediumTf, onSettingsChanged);
+                LinearLayout.LayoutParams expLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                expLp.topMargin = dp(activity, 12);
+                content.addView(experimentalCard, expLp);
+
+                // 3d. Language Card
+                View languageCard = buildLanguageCard(activity, p, mediumTf, sheet, onSettingsChanged, rebuildRootHolder[0]);
+                LinearLayout.LayoutParams langLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                langLp.topMargin = dp(activity, 12);
+                content.addView(languageCard, langLp);
+
+                // 3e. Supported Clients Card
+                View clientsCard = buildSupportedClientsCard(
+                        activity, sheet, p, mediumTf, boldTf, mainHandler, toastView, hideToastHolder);
+                LinearLayout.LayoutParams clientsLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                clientsLp.topMargin = dp(activity, 12);
+                content.addView(clientsCard, clientsLp);
+
+                // 3f. Data-driven Credits & Links sections + compact Contributors entry row
+                final FrameLayout contribSlot = new FrameLayout(activity);
+                LinearLayout.LayoutParams contribSlotLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                contribSlotLp.topMargin = dp(activity, 12);
+                content.addView(contribSlot, contribSlotLp);
+
+                if (sections != null) {
+                    for (int i = 0; i < sections.length(); i++) {
+                        JSONObject sec = sections.optJSONObject(i);
+                        if (sec == null) continue;
+                        View card = buildSectionCard(activity, p, mediumTf, boldTf, sec, dialog);
+                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        lp.topMargin = dp(activity, 12);
+                        content.addView(card, lp);
+                    }
+                }
+
+                populateContributorsEntrySlot(
+                        contribSlot, activity, sheet, p, mediumTf, boldTf,
+                        ContributorsRepository.getCached(), contributorMeta, specialThanks,
+                        ContributorsRepository.isLoading());
+                contribListenerHolder[0] = (contributors, loading) -> {
+                    if (dialog.isShowing()) {
+                        populateContributorsEntrySlot(
+                                contribSlot, activity, sheet, p, mediumTf, boldTf,
+                                contributors, contributorMeta, specialThanks, loading);
+                    }
+                };
+                ContributorsRepository.addListener(contribListenerHolder[0]);
+                ContributorsRepository.refreshIfNeeded();
             };
-            ContributorsRepository.addListener(contribListenerHolder[0]);
-            ContributorsRepository.refreshIfNeeded();
 
-            scaffold.present(activity, light);
+            rebuildRootHolder[0].run();
+            sheet.present(light);
         } catch (Throwable t) {
             Logger.e(t);
         }
@@ -310,7 +204,7 @@ public final class CreditsSheet {
 
     private static View buildHeroCard(
             Activity activity,
-            GlassDesign.Palette p,
+            UiDesign.Palette p,
             Typeface mediumTf,
             Typeface boldTf,
             String appName,
@@ -323,8 +217,9 @@ public final class CreditsSheet {
         LinearLayout hero = new LinearLayout(activity);
         hero.setOrientation(LinearLayout.VERTICAL);
         hero.setPadding(dp(activity, 16), dp(activity, 16), dp(activity, 16), dp(activity, 14));
-        hero.setBackground(GlassDesign.createGlassCardDrawable(p, dp(activity, 22)));
-        hero.setForeground(GlassDesign.createPillRippleOverlay(p.ripple, dp(activity, 22)));
+        float cardR = dp(activity, p.cardRadiusDp);
+        hero.setBackground(UiDesign.createCardDrawable(p, cardR));
+        hero.setForeground(UiDesign.createPillRippleOverlay(p.ripple, cardR));
         hero.setClipToOutline(true);
 
         String versionLabel = resolveModuleVersion(activity);
@@ -332,15 +227,14 @@ public final class CreditsSheet {
         String clientVer = resolveClientVersion(activity);
         String clientFull = clientVer.isEmpty() ? clientName : (clientName + " · " + clientVer);
 
-        // Compact horizontal header: [44dp emblem] [AppName + VersionPill / Tagline]
+        // Compact horizontal header: [40dp emblem] [AppName + VersionTag / Tagline]
         LinearLayout topRow = new LinearLayout(activity);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
 
         ImageView emblem = new ImageView(activity);
-        emblem.setImageDrawable(GlassDesign.GlassIcons.brandEmblemDrawable(dp(activity, 14)));
-        emblem.setElevation(dp(activity, 4));
-        LinearLayout.LayoutParams emblemLp = new LinearLayout.LayoutParams(dp(activity, 44), dp(activity, 44));
+        emblem.setImageDrawable(UiDesign.UiIcons.brandEmblemDrawable(p, dp(activity, 10)));
+        LinearLayout.LayoutParams emblemLp = new LinearLayout.LayoutParams(dp(activity, 40), dp(activity, 40));
 
         LinearLayout infoCol = new LinearLayout(activity);
         infoCol.setOrientation(LinearLayout.VERTICAL);
@@ -367,7 +261,7 @@ public final class CreditsSheet {
         verPill.setSingleLine(true);
         verPill.setPadding(dp(activity, 8), dp(activity, 2.5f), dp(activity, 8), dp(activity, 2.5f));
         GradientDrawable verBg = new GradientDrawable();
-        verBg.setCornerRadius(dp(activity, 8));
+        verBg.setCornerRadius(dp(activity, 6));
         verBg.setColor(p.accentSoft);
         verPill.setBackground(verBg);
 
@@ -415,10 +309,10 @@ public final class CreditsSheet {
         clientPill.setTextColor(p.textSecondary);
         clientPill.setSingleLine(true);
         clientPill.setEllipsize(TextUtils.TruncateAt.END);
-        clientPill.setPadding(dp(activity, 12), dp(activity, 5), dp(activity, 12), dp(activity, 5));
+        clientPill.setPadding(dp(activity, 10), dp(activity, 5), dp(activity, 10), dp(activity, 5));
         GradientDrawable clientBg = new GradientDrawable();
-        clientBg.setCornerRadius(dp(activity, 12));
-        clientBg.setColor(p.divider);
+        clientBg.setCornerRadius(dp(activity, 8));
+        clientBg.setColor(p.pillFillTop);
         clientPill.setBackground(clientBg);
 
         LinearLayout.LayoutParams clientLp = new LinearLayout.LayoutParams(
@@ -435,7 +329,7 @@ public final class CreditsSheet {
             if (cm != null) {
                 cm.setPrimaryClip(ClipData.newPlainText("TeleVip Info", copyText));
             }
-            showToast(toastView, mainHandler, hideToastHolder, Translator.get(Keys.CreditsCopiedInfo));
+            UiBottomSheet.showToast(toastView, mainHandler, hideToastHolder, Translator.get(Keys.CreditsCopiedInfo));
         });
 
         return hero;
@@ -443,13 +337,13 @@ public final class CreditsSheet {
 
     private static View buildUpdatesCard(
             Activity activity,
-            GlassDesign.Palette p,
+            UiDesign.Palette p,
             Typeface mediumTf,
             UpdateManager.Listener[] updateListenerHolder) {
 
         final boolean rtl = Translator.isRtl();
         LinearLayout card = createOptionsCard(
-                activity, p, mediumTf, Color.rgb(48, 209, 88), GlassDesign.ICON_UPDATE, Keys.UpdatesSettings);
+                activity, p, mediumTf, Color.rgb(48, 209, 88), UiDesign.ICON_UPDATE, Keys.UpdatesSettings);
 
         // Row 1: Check for Updates
         card.addView(createDivider(activity, p));
@@ -458,7 +352,7 @@ public final class CreditsSheet {
         checkRow.setGravity(Gravity.CENTER_VERTICAL);
         checkRow.setPadding(dp(activity, 16), dp(activity, 12), dp(activity, 16), dp(activity, 12));
         checkRow.setMinimumHeight(dp(activity, 52));
-        checkRow.setBackground(GlassDesign.createRowRipple(p.ripple));
+        checkRow.setBackground(UiDesign.createRowRipple(p.ripple));
 
         LinearLayout checkTextCol = new LinearLayout(activity);
         checkTextCol.setOrientation(LinearLayout.VERTICAL);
@@ -530,37 +424,42 @@ public final class CreditsSheet {
 
     private static View buildLanguageCard(
             Activity activity,
-            GlassDesign.Palette p,
+            UiDesign.Palette p,
             Typeface mediumTf,
-            Dialog dialog,
-            SettingsController controller,
-            Runnable onSettingsChanged) {
+            UiBottomSheet creditsSheet,
+            Runnable onSettingsChanged,
+            Runnable onRebuildRoot) {
         return buildEntryNavigationCard(
                 activity, p, mediumTf,
-                Color.rgb(88, 86, 214), GlassDesign.ICON_LANGUAGE,
+                Color.rgb(88, 86, 214), UiDesign.ICON_LANGUAGE,
                 Translator.get(Keys.Language),
                 Translator.get(Keys.Language + "Desc"),
                 Translator.getLanguageDisplayName(Translator.getSelectedLanguage()),
-                v -> showLanguagePicker(activity, dialog, controller, onSettingsChanged));
+                v -> pushLanguagePage(activity, creditsSheet, p, mediumTf, onSettingsChanged, onRebuildRoot));
     }
 
     private static View buildSupportedClientsCard(
             Activity activity,
-            GlassDesign.Palette p,
+            UiBottomSheet sheet,
+            UiDesign.Palette p,
             Typeface mediumTf,
-            Typeface boldTf) {
+            Typeface boldTf,
+            Handler mainHandler,
+            TextView toastView,
+            Runnable[] hideToastHolder) {
         return buildEntryNavigationCard(
                 activity, p, mediumTf,
-                Color.rgb(14, 165, 233), GlassDesign.ICON_DEVICES,
+                Color.rgb(14, 165, 233), UiDesign.ICON_DEVICES,
                 Translator.get(Keys.SupportedClientsTitle),
                 Translator.get(Keys.SupportedClientsSubtitle),
                 String.valueOf(ClientManager.Client.values().length),
-                v -> SupportedClientsSheet.show(activity, p, mediumTf, boldTf));
+                v -> SupportedClientsSheet.pushInto(
+                        activity, sheet, p, mediumTf, boldTf, mainHandler, toastView, hideToastHolder));
     }
 
     private static View buildEntryNavigationCard(
             Activity activity,
-            GlassDesign.Palette p,
+            UiDesign.Palette p,
             Typeface mediumTf,
             int badgeColor,
             int iconType,
@@ -575,12 +474,13 @@ public final class CreditsSheet {
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setPadding(dp(activity, 16), dp(activity, 13), dp(activity, 16), dp(activity, 13));
         card.setMinimumHeight(dp(activity, 58));
-        card.setBackground(GlassDesign.createGlassCardDrawable(p, dp(activity, 22)));
-        card.setForeground(GlassDesign.createPillRippleOverlay(p.ripple, dp(activity, 22)));
+        float cardR = dp(activity, p.cardRadiusDp);
+        card.setBackground(UiDesign.createCardDrawable(p, cardR));
+        card.setForeground(UiDesign.createPillRippleOverlay(p.ripple, cardR));
         card.setClipToOutline(true);
 
         ImageView badge = new ImageView(activity);
-        badge.setImageDrawable(GlassDesign.GlassIcons.badgeDrawable(badgeColor, dp(activity, 10), iconType, Color.WHITE));
+        badge.setImageDrawable(UiDesign.UiIcons.badgeDrawable(p, badgeColor, dp(activity, 10), iconType, Color.WHITE));
         LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(dp(activity, 34), dp(activity, 34));
 
         LinearLayout textCol = new LinearLayout(activity);
@@ -622,7 +522,7 @@ public final class CreditsSheet {
         endPill.setBackground(pillBg);
 
         ImageView chev = new ImageView(activity);
-        chev.setImageDrawable(GlassDesign.GlassIcons.chevronRight(p.textMuted, rtl));
+        chev.setImageDrawable(UiDesign.UiIcons.chevronRight(p.textMuted, rtl));
         LinearLayout.LayoutParams chevLp = new LinearLayout.LayoutParams(dp(activity, 16), dp(activity, 16));
 
         LinearLayout endGroup = new LinearLayout(activity);
@@ -656,17 +556,17 @@ public final class CreditsSheet {
         }
 
         card.setOnClickListener(onClick);
-        GlassDesign.attachPressScale(card);
+        UiDesign.attachPressScale(card);
         return card;
     }
 
     private static View buildExperimentalCard(
             Activity activity,
-            GlassDesign.Palette p,
+            UiDesign.Palette p,
             Typeface mediumTf,
             Runnable onSettingsChanged) {
         LinearLayout card = createOptionsCard(
-                activity, p, mediumTf, Color.rgb(255, 149, 0), GlassDesign.ICON_EXPERIMENTAL, Keys.ExperimentalSettings);
+                activity, p, mediumTf, Color.rgb(255, 149, 0), UiDesign.ICON_EXPERIMENTAL, Keys.ExperimentalSettings);
         card.addView(createDivider(activity, p));
         card.addView(createSwitchRow(
                 activity, p, Keys.AllowNativeClientFeatures, Keys.AllowNativeClientFeaturesDesc,
@@ -679,7 +579,7 @@ public final class CreditsSheet {
 
     private static LinearLayout createOptionsCard(
             Activity activity,
-            GlassDesign.Palette p,
+            UiDesign.Palette p,
             Typeface mediumTf,
             int badgeColor,
             int iconType,
@@ -687,7 +587,7 @@ public final class CreditsSheet {
         final boolean rtl = Translator.isRtl();
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(GlassDesign.createGlassCardDrawable(p, dp(activity, 22)));
+        card.setBackground(UiDesign.createCardDrawable(p, dp(activity, p.cardRadiusDp)));
         card.setClipToOutline(true);
 
         LinearLayout headerRow = new LinearLayout(activity);
@@ -696,7 +596,7 @@ public final class CreditsSheet {
         headerRow.setPadding(dp(activity, 16), dp(activity, 12), dp(activity, 16), dp(activity, 10));
 
         ImageView badge = new ImageView(activity);
-        badge.setImageDrawable(GlassDesign.GlassIcons.badgeDrawable(badgeColor, dp(activity, 7), iconType, Color.WHITE));
+        badge.setImageDrawable(UiDesign.UiIcons.badgeDrawable(p, badgeColor, dp(activity, 7), iconType, Color.WHITE));
         LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(dp(activity, 24), dp(activity, 24));
 
         TextView headerTv = new TextView(activity);
@@ -722,7 +622,7 @@ public final class CreditsSheet {
 
     private static View createSwitchRow(
             Activity activity,
-            GlassDesign.Palette p,
+            UiDesign.Palette p,
             String titleKey,
             String descKey,
             boolean initialChecked,
@@ -733,7 +633,7 @@ public final class CreditsSheet {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(activity, 16), dp(activity, 12), dp(activity, 16), dp(activity, 12));
         row.setMinimumHeight(dp(activity, 52));
-        row.setBackground(GlassDesign.createRowRipple(p.ripple));
+        row.setBackground(UiDesign.createRowRipple(p.ripple));
 
         LinearLayout textCol = new LinearLayout(activity);
         textCol.setOrientation(LinearLayout.VERTICAL);
@@ -759,7 +659,7 @@ public final class CreditsSheet {
         subLp.topMargin = dp(activity, 2);
         textCol.addView(subTv, subLp);
 
-        GlassDesign.PillSwitchView sw = new GlassDesign.PillSwitchView(activity, initialChecked, p);
+        UiDesign.PillSwitchView sw = new UiDesign.PillSwitchView(activity, initialChecked, p);
         LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(dp(activity, 48), dp(activity, 28));
         if (rtl) {
@@ -780,37 +680,130 @@ public final class CreditsSheet {
         return row;
     }
 
-    private static void showLanguagePicker(
+    private static void pushLanguagePage(
             Activity activity,
-            Dialog creditsDialog,
-            SettingsController controller,
-            Runnable onLanguageChanged) {
+            UiBottomSheet creditsSheet,
+            UiDesign.Palette p,
+            Typeface mediumTf,
+            Runnable onLanguageChanged,
+            Runnable onRebuildRoot) {
+        if (activity == null || creditsSheet == null) return;
+        LinearLayout page = creditsSheet.pushPage(Translator.get(Keys.Language), null);
+        if (page == null) return;
+
+        final boolean rtl = Translator.isRtl();
         final String[] codes = Translator.SUPPORTED_LANGS;
-        final String[] labels = new String[codes.length];
-        String selected = Translator.getSelectedLanguage();
-        int currentIdx = 0;
+        final String selected = Translator.getSelectedLanguage();
+
+        LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(activity, 8), dp(activity, 8), dp(activity, 8), dp(activity, 8));
+        card.setBackground(UiDesign.createCardDrawable(p, dp(activity, p.cardRadiusDp)));
+        card.setClipToOutline(true);
+
+        View selectedRow = null;
         for (int i = 0; i < codes.length; i++) {
-            labels[i] = Translator.getLanguagePickerLabel(codes[i]);
-            if (codes[i].equals(selected)) {
-                currentIdx = i;
+            final String chosen = codes[i];
+            final boolean isSelected = chosen.equals(selected);
+
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(dp(activity, 46));
+            row.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+
+            if (isSelected) {
+                GradientDrawable selBg = new GradientDrawable();
+                selBg.setColor(p.accentSoft);
+                selBg.setCornerRadius(dp(activity, 12));
+                selBg.setStroke(Math.max(1, dp(activity, 0.85f)),
+                        Color.argb(54, Color.red(p.accentBlue), Color.green(p.accentBlue), Color.blue(p.accentBlue)));
+                row.setBackground(selBg);
+                row.setForeground(UiDesign.createPillRippleOverlay(p.ripple, dp(activity, 12)));
+                selectedRow = row;
+            } else {
+                row.setBackground(UiDesign.createPillRippleOverlay(p.ripple, dp(activity, 12)));
             }
+
+            TextView labelTv = new TextView(activity);
+            labelTv.setText(Translator.getLanguagePickerLabel(chosen));
+            labelTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+            labelTv.setTextColor(isSelected ? p.accentBlue : p.textPrimary);
+            if (isSelected) {
+                labelTv.setTypeface(mediumTf);
+            }
+            labelTv.setGravity(rtl ? Gravity.RIGHT : Gravity.LEFT);
+            labelTv.setTextAlignment(View.TEXT_ALIGNMENT_GRAVITY);
+            labelTv.setSingleLine(true);
+            labelTv.setEllipsize(TextUtils.TruncateAt.END);
+
+            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+
+            if (isSelected) {
+                ImageView checkBadge = new ImageView(activity);
+                checkBadge.setBackground(UiDesign.createPrimaryButtonDrawable(p, dp(activity, 11)));
+                int pad = dp(activity, 4);
+                checkBadge.setPadding(pad, pad, pad, pad);
+                checkBadge.setImageDrawable(UiDesign.UiIcons.checkIcon(Color.WHITE));
+                LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(dp(activity, 22), dp(activity, 22));
+                if (rtl) {
+                    checkLp.rightMargin = dp(activity, 10);
+                    row.addView(checkBadge, checkLp);
+                    row.addView(labelTv, labelLp);
+                } else {
+                    labelLp.rightMargin = dp(activity, 10);
+                    row.addView(labelTv, labelLp);
+                    row.addView(checkBadge, checkLp);
+                }
+            } else {
+                row.addView(labelTv, labelLp);
+            }
+
+            row.setOnClickListener(v -> {
+                if (chosen.equals(selected)) {
+                    creditsSheet.popPage();
+                    return;
+                }
+                Translator.setSelectedLanguage(chosen);
+                if (onLanguageChanged != null) {
+                    onLanguageChanged.run();
+                }
+                if (onRebuildRoot != null) {
+                    onRebuildRoot.run();
+                }
+                creditsSheet.popPage();
+            });
+
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) {
+                rowLp.topMargin = dp(activity, 2);
+            }
+            card.addView(row, rowLp);
         }
-        GlassDialog.showSingleChoice(activity, Translator.get(Keys.Language), labels, currentIdx, which -> {
-            String chosen = codes[which];
-            if (chosen.equals(selected)) return;
-            Translator.setSelectedLanguage(chosen);
-            if (onLanguageChanged != null) {
-                onLanguageChanged.run();
-            }
-            creditsDialog.dismiss();
-            show(activity, controller, onLanguageChanged);
-        });
+
+        page.addView(card, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        if (selectedRow != null) {
+            final View targetRow = selectedRow;
+            page.post(() -> {
+                if (page.getParent() instanceof ScrollView) {
+                    ScrollView sv = (ScrollView) page.getParent();
+                    int h = sv.getHeight();
+                    if (h > 0) {
+                        sv.scrollTo(0, Math.max(0, targetRow.getTop() - h / 3));
+                    }
+                }
+            });
+        }
     }
 
     private static void bindUpdateStatusPill(
             TextView pillTv,
             GradientDrawable pillBg,
-            GlassDesign.Palette p,
+            UiDesign.Palette p,
             UpdateManager.State state,
             UpdateManager.ReleaseInfo info) {
         int readyGreen = Color.rgb(48, 209, 88);
@@ -868,31 +861,29 @@ public final class CreditsSheet {
     private static void populateContributorsEntrySlot(
             FrameLayout slot,
             Activity activity,
-            GlassDesign.Palette p,
+            UiBottomSheet sheet,
+            UiDesign.Palette p,
             Typeface mediumTf,
             Typeface boldTf,
             List<ContributorsRepository.Contributor> ghContributors,
             Map<String, JSONObject> contributorMeta,
             List<JSONObject> specialThanks,
-            boolean loading,
-            Dialog parentDialog,
-            SettingsController controller) {
+            boolean loading) {
         slot.removeAllViews();
         slot.addView(buildContributorsEntryCard(
-                activity, p, mediumTf, boldTf, ghContributors, contributorMeta, specialThanks, loading, parentDialog, controller));
+                activity, sheet, p, mediumTf, boldTf, ghContributors, contributorMeta, specialThanks, loading));
     }
 
     private static View buildContributorsEntryCard(
             Activity activity,
-            GlassDesign.Palette p,
+            UiBottomSheet sheet,
+            UiDesign.Palette p,
             Typeface mediumTf,
             Typeface boldTf,
             List<ContributorsRepository.Contributor> ghContributors,
             Map<String, JSONObject> contributorMeta,
             List<JSONObject> specialThanks,
-            boolean loading,
-            Dialog parentDialog,
-            SettingsController controller) {
+            boolean loading) {
 
         final boolean rtl = Translator.isRtl();
         LinearLayout card = new LinearLayout(activity);
@@ -900,8 +891,9 @@ public final class CreditsSheet {
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setPadding(dp(activity, 16), dp(activity, 13), dp(activity, 16), dp(activity, 13));
         card.setMinimumHeight(dp(activity, 58));
-        card.setBackground(GlassDesign.createGlassCardDrawable(p, dp(activity, 22)));
-        card.setForeground(GlassDesign.createPillRippleOverlay(p.ripple, dp(activity, 22)));
+        float cardR = dp(activity, p.cardRadiusDp);
+        card.setBackground(UiDesign.createCardDrawable(p, cardR));
+        card.setForeground(UiDesign.createPillRippleOverlay(p.ripple, cardR));
         card.setClipToOutline(true);
 
         // Overlapping monogram avatar stack (up to 4 avatars: GitHub contributors first, then Special Thanks)
@@ -1000,7 +992,7 @@ public final class CreditsSheet {
         countPill.setBackground(countBg);
 
         ImageView chev = new ImageView(activity);
-        chev.setImageDrawable(GlassDesign.GlassIcons.chevronRight(p.textMuted, rtl));
+        chev.setImageDrawable(UiDesign.UiIcons.chevronRight(p.textMuted, rtl));
         LinearLayout.LayoutParams chevLp = new LinearLayout.LayoutParams(dp(activity, 16), dp(activity, 16));
 
         LinearLayout endGroup = new LinearLayout(activity);
@@ -1037,15 +1029,15 @@ public final class CreditsSheet {
             card.addView(endGroup, endLp);
         }
 
-        card.setOnClickListener(v -> ContributorsSheet.show(
-                activity, p, mediumTf, boldTf, contributorMeta, specialThanks, parentDialog, controller));
-        GlassDesign.attachPressScale(card);
+        card.setOnClickListener(v -> ContributorsSheet.pushInto(
+                activity, sheet, p, mediumTf, boldTf, contributorMeta, specialThanks));
+        UiDesign.attachPressScale(card);
         return card;
     }
 
     static LinearLayout createSectionHeaderRow(
             Activity activity,
-            GlassDesign.Palette p,
+            UiDesign.Palette p,
             Typeface mediumTf,
             String title,
             int badgeColor,
@@ -1058,13 +1050,13 @@ public final class CreditsSheet {
         headerRow.setPadding(dp(activity, 16), dp(activity, 12), dp(activity, 16), dp(activity, 10));
 
         ImageView badge = new ImageView(activity);
-        badge.setImageDrawable(GlassDesign.GlassIcons.badgeDrawable(badgeColor, dp(activity, 7), iconType, Color.WHITE));
-        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(dp(activity, 24), dp(activity, 24));
+        badge.setImageDrawable(UiDesign.UiIcons.badgeDrawable(p, badgeColor, dp(activity, 6), iconType, Color.WHITE));
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(dp(activity, 22), dp(activity, 22));
 
         TextView headerTv = new TextView(activity);
         headerTv.setText(title);
         headerTv.setTextColor(p.accentBlue);
-        headerTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        headerTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         headerTv.setTypeface(mediumTf);
         headerTv.setGravity(rtl ? Gravity.RIGHT : Gravity.LEFT);
         headerTv.setTextAlignment(View.TEXT_ALIGNMENT_GRAVITY);
@@ -1082,17 +1074,15 @@ public final class CreditsSheet {
 
     private static LinearLayout buildSectionCard(
             Activity activity,
-            GlassDesign.Palette p,
+            UiDesign.Palette p,
             Typeface mediumTf,
             Typeface boldTf,
             JSONObject sec,
-            Dialog dialog,
-            Dialog parentDialog,
-            SettingsController controller) {
+            Dialog dialog) {
 
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(GlassDesign.createGlassCardDrawable(p, dp(activity, 22)));
+        card.setBackground(UiDesign.createCardDrawable(p, dp(activity, p.cardRadiusDp)));
         card.setClipToOutline(true);
 
         String title = resolveLocalized(sec, "titleKey", "title", "");
@@ -1106,7 +1096,7 @@ public final class CreditsSheet {
                 JSONObject item = items.optJSONObject(i);
                 if (item == null) continue;
                 card.addView(createDivider(activity, p));
-                card.addView(buildItemRow(activity, p, mediumTf, boldTf, item, dialog, parentDialog, controller));
+                card.addView(buildItemRow(activity, p, mediumTf, boldTf, item, dialog));
             }
         }
         return card;
@@ -1114,25 +1104,21 @@ public final class CreditsSheet {
 
     static View buildItemRow(
             Activity activity,
-            GlassDesign.Palette p,
+            UiDesign.Palette p,
             Typeface mediumTf,
             Typeface boldTf,
             JSONObject item,
-            Dialog dialog,
-            Dialog parentDialog,
-            SettingsController controller) {
-        return buildItemRow(activity, p, mediumTf, boldTf, item, dialog, parentDialog, controller, true);
+            Dialog dialog) {
+        return buildItemRow(activity, p, mediumTf, boldTf, item, dialog, true);
     }
 
     static View buildItemRow(
             Activity activity,
-            GlassDesign.Palette p,
+            UiDesign.Palette p,
             Typeface mediumTf,
             Typeface boldTf,
             JSONObject item,
             Dialog dialog,
-            Dialog parentDialog,
-            SettingsController controller,
             boolean interactive) {
 
         String name = resolveLocalized(item, "nameKey", "name", "");
@@ -1149,7 +1135,7 @@ public final class CreditsSheet {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(activity, rtl ? 14 : 16), dp(activity, 11), dp(activity, rtl ? 16 : 14), dp(activity, 11));
         if (clickable) {
-            row.setBackground(GlassDesign.createRowRipple(p.ripple));
+            row.setBackground(UiDesign.createRowRipple(p.ripple));
         } else {
             row.setClickable(false);
             row.setFocusable(false);
@@ -1159,22 +1145,17 @@ public final class CreditsSheet {
         View avatarView;
         if (!iconName.isEmpty()) {
             ImageView iv = new ImageView(activity);
-            iv.setImageDrawable(GlassDesign.GlassIcons.badgeDrawable(
-                    avatarBg, dp(activity, 10), resolveIconType(iconName), Color.WHITE));
+            iv.setImageDrawable(UiDesign.UiIcons.badgeDrawable(
+                    p, avatarBg, dp(activity, 10), resolveIconType(iconName), Color.WHITE));
             avatarView = iv;
         } else {
             TextView mono = new TextView(activity);
             mono.setText(extractInitial(name, handle));
-            mono.setTextColor(Color.WHITE);
+            mono.setTextColor(p.usesSolidBadges ? Color.WHITE : avatarBg);
             mono.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
             mono.setTypeface(boldTf);
             mono.setGravity(Gravity.CENTER);
-            GradientDrawable circle = new GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    new int[]{avatarBg, darken(avatarBg, 0.82f)}
-            );
-            circle.setShape(GradientDrawable.OVAL);
-            mono.setBackground(circle);
+            mono.setBackground(createMonogramOrbDrawable(p, avatarBg));
             avatarView = mono;
         }
         LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(activity, 34), dp(activity, 34));
@@ -1247,8 +1228,8 @@ public final class CreditsSheet {
         ImageView chev = null;
         if (clickable) {
             chev = new ImageView(activity);
-            chev.setImageDrawable(GlassDesign.GlassIcons.chevronRight(p.textMuted, rtl));
-            row.setOnClickListener(v -> openUrl(activity, url, dialog, parentDialog, controller));
+            chev.setImageDrawable(UiDesign.UiIcons.chevronRight(p.textMuted, rtl));
+            row.setOnClickListener(v -> openUrl(activity, url, dialog));
         }
 
         if (rtl) {
@@ -1275,12 +1256,10 @@ public final class CreditsSheet {
         return row;
     }
 
-    static void openUrl(Activity activity, String url, Dialog dialog, Dialog parentDialog, SettingsController controller) {
+    static void openUrl(Activity activity, String url, Dialog dialog) {
         try {
             if (dialog != null) dialog.dismiss();
-            if (parentDialog != null) parentDialog.dismiss();
             if (url.contains("t.me/")) {
-                if (controller != null) controller.hide();
                 Browser.openUrl(activity, url);
                 return;
             }
@@ -1296,7 +1275,7 @@ public final class CreditsSheet {
         }
     }
 
-    static View createDivider(Context ctx, GlassDesign.Palette p) {
+    static View createDivider(Context ctx, UiDesign.Palette p) {
         View div = new View(ctx);
         div.setBackgroundColor(p.divider);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -1397,11 +1376,11 @@ public final class CreditsSheet {
     }
 
     private static int resolveIconType(String iconName) {
-        if ("telegram".equalsIgnoreCase(iconName)) return GlassDesign.ICON_TELEGRAM;
-        if ("code".equalsIgnoreCase(iconName)) return GlassDesign.ICON_CODE;
-        if ("ghost".equalsIgnoreCase(iconName)) return GlassDesign.ICON_GHOST;
-        if ("language".equalsIgnoreCase(iconName)) return GlassDesign.ICON_LANGUAGE;
-        return GlassDesign.ICON_SPARKLES;
+        if ("telegram".equalsIgnoreCase(iconName)) return UiDesign.ICON_TELEGRAM;
+        if ("code".equalsIgnoreCase(iconName)) return UiDesign.ICON_CODE;
+        if ("ghost".equalsIgnoreCase(iconName)) return UiDesign.ICON_GHOST;
+        if ("language".equalsIgnoreCase(iconName)) return UiDesign.ICON_LANGUAGE;
+        return UiDesign.ICON_SPARKLES;
     }
 
     static int parseColorSafe(String hex, int fallback) {
@@ -1409,6 +1388,20 @@ public final class CreditsSheet {
             if (!TextUtils.isEmpty(hex)) return Color.parseColor(hex);
         } catch (Throwable ignored) {}
         return fallback;
+    }
+
+    static GradientDrawable createMonogramOrbDrawable(UiDesign.Palette p, int avatarColor) {
+        final GradientDrawable orbBg;
+        if (p != null && p.usesSolidBadges) {
+            orbBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{avatarColor, darken(avatarColor, 0.80f)});
+        } else {
+            orbBg = new GradientDrawable();
+            orbBg.setColor(Color.argb(30, Color.red(avatarColor), Color.green(avatarColor), Color.blue(avatarColor)));
+        }
+        orbBg.setShape(GradientDrawable.OVAL);
+        return orbBg;
     }
 
     static int darken(int color, float factor) {
@@ -1430,42 +1423,6 @@ public final class CreditsSheet {
             }
         }
         return "T";
-    }
-
-    static TextView attachToastOverlay(Activity activity, FrameLayout scrim) {
-        TextView toastView = new TextView(activity);
-        toastView.setTextColor(Color.WHITE);
-        toastView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        toastView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        toastView.setPadding(dp(activity, 16), dp(activity, 9), dp(activity, 16), dp(activity, 9));
-        GradientDrawable toastBg = new GradientDrawable();
-        toastBg.setColor(Color.argb(235, 20, 27, 38));
-        toastBg.setCornerRadius(dp(activity, 20));
-        toastView.setBackground(toastBg);
-        toastView.setElevation(dp(activity, 6));
-        toastView.setAlpha(0f);
-        toastView.setVisibility(View.GONE);
-        FrameLayout.LayoutParams toastLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        toastLp.bottomMargin = getNavBarHeight(activity) + dp(activity, 20);
-        scrim.addView(toastView, toastLp);
-        return toastView;
-    }
-
-    static void showToast(TextView tv, Handler handler, Runnable[] hideHolder, String text) {
-        if (hideHolder[0] != null) handler.removeCallbacks(hideHolder[0]);
-        tv.setText(text);
-        tv.setVisibility(View.VISIBLE);
-        tv.animate().cancel();
-        tv.animate().alpha(1f).setDuration(150).start();
-        hideHolder[0] = () -> tv.animate().alpha(0f).setDuration(220).withEndAction(() -> tv.setVisibility(View.GONE)).start();
-        handler.postDelayed(hideHolder[0], 1800);
-    }
-
-    private static int getNavBarHeight(Context ctx) {
-        int id = ctx.getResources().getIdentifier("navigation_bar_height", "dimen", "android");
-        return id > 0 ? ctx.getResources().getDimensionPixelSize(id) : 0;
     }
 
     static int dp(Context ctx, float v) {

@@ -21,7 +21,7 @@ import com.magiii.televipnext.virtuals.ActionBar.Theme;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Liquid Glass quick-picker bottom sheet shown before sending whenever "Say where a copy came from"
+ * Quick-picker bottom sheet shown before sending whenever "Say where a copy came from"
  * is enabled, allowing per-forward selection among Native Forward, Message Only, and With Source Info.
  */
 public final class ForwardModePickerSheet {
@@ -49,7 +49,7 @@ public final class ForwardModePickerSheet {
         }
         try {
             boolean light = Theme.isLight();
-            GlassDesign.Palette p = GlassDesign.Palette.of(light);
+            UiDesign.Palette p = UiDesign.Palette.of(light);
             Typeface mediumTf = Typeface.create("sans-serif-medium", Typeface.NORMAL);
             boolean rtl = Translator.isRtl();
 
@@ -58,15 +58,19 @@ public final class ForwardModePickerSheet {
                 title = title + " (" + messageCount + ")";
             }
 
-            CreditsSheet.SheetScaffold scaffold = CreditsSheet.createSheetScaffold(
+            UiBottomSheet sheet = UiBottomSheet.create(
                     activity, p, mediumTf, title, 0.56f, 520);
 
             AtomicBoolean handled = new AtomicBoolean(false);
-            if (scaffold.dialog != null && (onDismiss != null || onCancel != null)) {
-                scaffold.dialog.setOnDismissListener(d -> {
-                    if (onDismiss != null) {
-                        onDismiss.run();
-                    }
+            AtomicBoolean dismissNotified = new AtomicBoolean(false);
+            Runnable notifyDismissOnce = () -> {
+                if (dismissNotified.compareAndSet(false, true) && onDismiss != null) {
+                    onDismiss.run();
+                }
+            };
+            if (onDismiss != null || onCancel != null) {
+                sheet.dialog.setOnDismissListener(d -> {
+                    notifyDismissOnce.run();
                     if (!handled.get() && onCancel != null) {
                         onCancel.run();
                     }
@@ -75,7 +79,7 @@ public final class ForwardModePickerSheet {
 
             LinearLayout card = new LinearLayout(activity);
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackground(GlassDesign.createGlassCardDrawable(p, CreditsSheet.dp(activity, 22)));
+            card.setBackground(UiDesign.createCardDrawable(p, CreditsSheet.dp(activity, p.cardRadiusDp)));
             card.setClipToOutline(true);
 
             boolean hasRows = false;
@@ -86,7 +90,7 @@ public final class ForwardModePickerSheet {
                         Translator.get(Keys.CopyAttrPickerNativeDesc),
                         false,
                         Color.rgb(52, 199, 89),
-                        makeChoiceAction(handled, scaffold, callback, CHOICE_NATIVE));
+                        makeChoiceAction(handled, notifyDismissOnce, sheet, callback, CHOICE_NATIVE));
                 hasRows = true;
             }
 
@@ -98,7 +102,7 @@ public final class ForwardModePickerSheet {
                     Translator.get(Keys.CopyAttrPickerMessageOnlyDesc),
                     false,
                     Color.rgb(175, 82, 222),
-                    makeChoiceAction(handled, scaffold, callback, CHOICE_HIDE_SENDER));
+                    makeChoiceAction(handled, notifyDismissOnce, sheet, callback, CHOICE_HIDE_SENDER));
 
             card.addView(CreditsSheet.createDivider(activity, p));
             addChoiceRow(activity, p, mediumTf, rtl, card,
@@ -106,11 +110,11 @@ public final class ForwardModePickerSheet {
                     Translator.get(Keys.CopyAttrPickerWithInfoDesc),
                     true,
                     Color.rgb(42, 133, 255),
-                    makeChoiceAction(handled, scaffold, callback, CHOICE_SOURCE));
+                    makeChoiceAction(handled, notifyDismissOnce, sheet, callback, CHOICE_SOURCE));
 
-            scaffold.content.addView(card, new LinearLayout.LayoutParams(
+            sheet.content.addView(card, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            scaffold.present(activity, p.light);
+            sheet.present(p.light);
             return true;
         } catch (Throwable t) {
             Logger.e(t);
@@ -120,28 +124,31 @@ public final class ForwardModePickerSheet {
 
     private static Runnable makeChoiceAction(
             AtomicBoolean handled,
-            CreditsSheet.SheetScaffold scaffold,
+            Runnable notifyDismissOnce,
+            UiBottomSheet sheet,
             Callback callback,
             int choice) {
         return () -> {
             if (handled.compareAndSet(false, true)) {
-                safeDismiss(scaffold);
+                // Clear pending picker batch synchronously before starting animated dismiss + dispatch.
+                notifyDismissOnce.run();
+                safeDismiss(sheet);
                 callback.onSelected(choice);
             }
         };
     }
 
-    private static void safeDismiss(CreditsSheet.SheetScaffold scaffold) {
+    private static void safeDismiss(UiBottomSheet sheet) {
         try {
-            if (scaffold.dialog != null && scaffold.dialog.isShowing()) {
-                scaffold.dialog.dismiss();
+            if (sheet != null && sheet.dialog.isShowing()) {
+                sheet.dismiss();
             }
         } catch (Throwable ignored) {}
     }
 
     private static void addChoiceRow(
             Activity activity,
-            GlassDesign.Palette p,
+            UiDesign.Palette p,
             Typeface mediumTf,
             boolean rtl,
             LinearLayout card,
@@ -158,7 +165,7 @@ public final class ForwardModePickerSheet {
                 CreditsSheet.dp(activity, 16), CreditsSheet.dp(activity, 12));
         row.setClickable(true);
         row.setFocusable(true);
-        row.setBackground(GlassDesign.createRowRipple(p.ripple));
+        row.setBackground(UiDesign.createRowRipple(p.ripple));
 
         View dot = new View(activity);
         GradientDrawable dotBg = new GradientDrawable();

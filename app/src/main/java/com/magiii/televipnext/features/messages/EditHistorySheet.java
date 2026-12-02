@@ -1,14 +1,12 @@
 package com.magiii.televipnext.features.messages;
 
 import android.app.Activity;
-import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
-import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
@@ -30,18 +28,14 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewOutlineProvider;
-import android.view.Window;
-import android.view.animation.DecelerateInterpolator;
-import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.magiii.televipnext.language.Keys;
 import com.magiii.televipnext.language.Translator;
-import com.magiii.televipnext.settings.ui.GlassDesign;
+import com.magiii.televipnext.settings.ui.UiBottomSheet;
+import com.magiii.televipnext.settings.ui.UiDesign;
 import com.magiii.televipnext.virtuals.ActionBar.Theme;
 
 import java.util.ArrayList;
@@ -52,7 +46,7 @@ import java.util.regex.Pattern;
 
 /**
  * Edits History bottom sheet styled to match TeleVip Next Settings
- * using shared {@link GlassDesign} surfaces, segmented tabs, icon badges, and line+word diff.
+ * using shared {@link UiDesign} surfaces, segmented tabs, icon badges, and line+word diff.
  */
 final class EditHistorySheet {
 
@@ -93,25 +87,20 @@ final class EditHistorySheet {
         final int delText;
         final int addBg;
         final int addText;
-        final int handle;
 
-        DiffColors(boolean light) {
-            if (light) {
-                copyBg = Color.argb(24, 33, 133, 213);
-                copyText = Color.parseColor("#1B74BD");
-                delBg = Color.argb(20, 239, 68, 68);
-                delText = Color.parseColor("#94A3B8");
-                addBg = Color.argb(36, 33, 133, 213);
-                addText = Color.parseColor("#1469B0");
-                handle = Color.argb(42, 15, 23, 42);
+        DiffColors(UiDesign.Palette p) {
+            copyBg = p.accentSoft;
+            copyText = p.accentBlue;
+            if (p.light) {
+                delBg = Color.argb(24, 220, 38, 38);
+                delText = Color.rgb(148, 60, 60);
+                addBg = Color.argb(28, 22, 163, 74);
+                addText = Color.rgb(16, 118, 56);
             } else {
-                copyBg = Color.argb(36, 75, 163, 227);
-                copyText = Color.parseColor("#6BB8F0");
-                delBg = Color.argb(31, 248, 113, 113);
-                delText = Color.parseColor("#7E8B9B");
-                addBg = Color.argb(56, 75, 163, 227);
-                addText = Color.parseColor("#7CC4F8");
-                handle = Color.argb(56, 255, 255, 255);
+                delBg = Color.argb(36, 248, 113, 113);
+                delText = Color.rgb(230, 130, 130);
+                addBg = Color.argb(36, 52, 211, 153);
+                addText = Color.rgb(74, 222, 128);
             }
         }
     }
@@ -122,147 +111,17 @@ final class EditHistorySheet {
         if (activity == null || chronologicalEntries == null || chronologicalEntries.isEmpty()) return;
 
         final boolean light = Theme.isLight();
+        final UiDesign.Palette p = UiDesign.Palette.of(light);
+        final DiffColors dc = new DiffColors(p);
+        final Typeface mediumTf = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+        final Typeface boldTf = Typeface.DEFAULT_BOLD;
+
         final int[] tabState = new int[]{0}; // 0 = History, 1 = Changes
         final boolean[] showUnchangedDiff = new boolean[]{true};
         final Handler mainHandler = new Handler(Looper.getMainLooper());
         final Runnable[] hideToastHolder = new Runnable[1];
 
-        final Dialog dialog = new Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar);
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-
-        final FrameLayout scrim = new FrameLayout(activity);
-        scrim.setLayoutDirection(Translator.isRtl() ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        scrim.setLayoutParams(new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        scrim.setOnClickListener(v -> dialog.dismiss());
-
-        final int screenH = activity.getResources().getDisplayMetrics().heightPixels;
-        final int maxSheetH = Math.min((int) (screenH * 0.84f), dp(activity, 700));
-        final float topRadius = dp(activity, 28);
-
-        final LinearLayout sheet = new LinearLayout(activity) {
-            @Override
-            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                int mode = MeasureSpec.getMode(heightMeasureSpec);
-                int size = MeasureSpec.getSize(heightMeasureSpec);
-                int capped = (mode == MeasureSpec.UNSPECIFIED) ? maxSheetH : Math.min(size, maxSheetH);
-                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(capped, MeasureSpec.AT_MOST));
-            }
-        };
-        sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setClickable(true);
-        sheet.setOutlineProvider(new ViewOutlineProvider() {
-            @Override
-            public void getOutline(View view, Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight() + Math.round(topRadius), topRadius);
-            }
-        });
-        sheet.setClipToOutline(true);
-        scrim.addView(sheet, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
-
-        // Floating pill toast overlay
-        final TextView toastView = new TextView(activity);
-        toastView.setTextColor(Color.WHITE);
-        toastView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        toastView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        toastView.setPadding(dp(activity, 16), dp(activity, 9), dp(activity, 16), dp(activity, 9));
-        GradientDrawable toastBg = new GradientDrawable();
-        toastBg.setColor(Color.argb(235, 20, 27, 38));
-        toastBg.setCornerRadius(dp(activity, 20));
-        toastView.setBackground(toastBg);
-        toastView.setElevation(dp(activity, 6));
-        toastView.setAlpha(0f);
-        toastView.setVisibility(View.GONE);
-        FrameLayout.LayoutParams toastLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        toastLp.bottomMargin = getNavBarHeight(activity) + dp(activity, 20);
-        scrim.addView(toastView, toastLp);
-
-        buildSheetContents(
-                activity, dialog, sheet, title, msgId, chronologicalEntries,
-                light, tabState, showUnchangedDiff, mainHandler, toastView,
-                hideToastHolder);
-
-        dialog.setContentView(scrim);
-        GlassDesign.configureEdgeToEdgeSheetDialog(dialog, light);
-
-        sheet.setTranslationY(dp(activity, 44));
-        sheet.setAlpha(0f);
-        dialog.show();
-        GlassDesign.applySheetSystemBarAppearance(dialog, light);
-        sheet.animate()
-                .translationY(0f)
-                .alpha(1f)
-                .setDuration(220)
-                .setInterpolator(new DecelerateInterpolator(2.2f))
-                .start();
-    }
-
-    private static void buildSheetContents(
-            final Activity activity,
-            final Dialog dialog,
-            final LinearLayout sheet,
-            final String title,
-            final int msgId,
-            final List<VersionEntry> chronologicalEntries,
-            final boolean light,
-            final int[] tabState,
-            final boolean[] showUnchangedDiff,
-            final Handler mainHandler,
-            final TextView toastView,
-            final Runnable[] hideToastHolder) {
-
-        final GlassDesign.Palette p = GlassDesign.Palette.of(light);
-        final DiffColors dc = new DiffColors(light);
-        final Typeface mediumTf = Typeface.create("sans-serif-medium", Typeface.NORMAL);
-        final Typeface boldTf = Typeface.DEFAULT_BOLD;
-
-        sheet.setBackground(GlassDesign.createAuroraBackground(p));
-
-        // 1. Grab handle
-        View handle = new View(activity);
-        GradientDrawable handleBg = new GradientDrawable();
-        handleBg.setColor(dc.handle);
-        handleBg.setCornerRadius(dp(activity, 2));
-        handle.setBackground(handleBg);
-        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(activity, 36), dp(activity, 4));
-        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
-        handleLp.topMargin = dp(activity, 10);
-        handleLp.bottomMargin = dp(activity, 10);
-        sheet.addView(handle, handleLp);
-
-        // 2. Frosted Top Bar: [36dp Spacer]  [Title + Subtitle]  [Close Glass Circle]
-        LinearLayout topBar = new LinearLayout(activity);
-        topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams topBarLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        topBarLp.setMargins(dp(activity, 14), 0, dp(activity, 14), dp(activity, 12));
-        sheet.addView(topBar, topBarLp);
-
-        topBar.addView(new View(activity), new LinearLayout.LayoutParams(dp(activity, 32), dp(activity, 32)));
-
-        LinearLayout titleCol = new LinearLayout(activity);
-        titleCol.setOrientation(LinearLayout.VERTICAL);
-        titleCol.setGravity(Gravity.CENTER_HORIZONTAL);
-        LinearLayout.LayoutParams titleColLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        titleColLp.leftMargin = dp(activity, 8);
-        titleColLp.rightMargin = dp(activity, 8);
-        topBar.addView(titleCol, titleColLp);
-
-        TextView titleTv = new TextView(activity);
-        titleTv.setText(!TextUtils.isEmpty(title) ? title : Translator.get(Keys.EditsHistory));
-        titleTv.setTextColor(p.textPrimary);
-        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
-        titleTv.setTypeface(mediumTf);
-        titleTv.setGravity(Gravity.CENTER);
-        titleTv.setSingleLine(true);
-        titleTv.setEllipsize(TextUtils.TruncateAt.END);
-        titleCol.addView(titleTv);
-
+        String headerTitle = !TextUtils.isEmpty(title) ? title : Translator.get(Keys.EditsHistory);
         int total = chronologicalEntries.size();
         String subStr;
         if (msgId > 0) {
@@ -272,22 +131,22 @@ final class EditHistorySheet {
             String fmtKey = total == 1 ? Keys.VersionsCountOne : Keys.VersionsCountMany;
             subStr = String.format(Translator.get(fmtKey), total);
         }
-        TextView subTv = new TextView(activity);
-        subTv.setText(subStr);
-        subTv.setTextColor(p.textMuted);
-        subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        subTv.setTypeface(mediumTf);
-        subTv.setGravity(Gravity.CENTER);
-        subTv.setSingleLine(true);
-        titleCol.addView(subTv);
 
-        ImageView closeBtn = GlassDesign.createCloseCircleButton(activity, p, dialog::dismiss);
-        topBar.addView(closeBtn, new LinearLayout.LayoutParams(dp(activity, 32), dp(activity, 32)));
+        UiBottomSheet bottomSheet = UiBottomSheet.create(
+                activity, p, mediumTf, headerTitle, subStr, 0.84f, 700);
+        bottomSheet.dialog.setOnDismissListener(d -> {
+            if (hideToastHolder[0] != null) {
+                mainHandler.removeCallbacks(hideToastHolder[0]);
+                hideToastHolder[0] = null;
+            }
+        });
 
-        // 3. Segmented Pill Tabs ("History" | "Changes")
-        GlassDesign.SegmentedTabBar tabBar = null;
+        final TextView toastView = bottomSheet.attachToastOverlay();
+
+        // Segmented Pill Tabs ("History" | "Changes") pinned above ScrollView
+        UiDesign.SegmentedTabBar tabBar = null;
         if (total >= 2) {
-            tabBar = new GlassDesign.SegmentedTabBar(
+            tabBar = new UiDesign.SegmentedTabBar(
                     activity,
                     new String[]{
                             Translator.get(Keys.HistoryTab),
@@ -297,23 +156,10 @@ final class EditHistorySheet {
             LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 40));
             tabLp.setMargins(dp(activity, 14), 0, dp(activity, 14), dp(activity, 12));
-            sheet.addView(tabBar, tabLp);
+            bottomSheet.addPinnedHeader(tabBar, tabLp);
         }
 
-        // 4. Scrollable Cards Stack
-        ScrollView scrollView = new ScrollView(activity);
-        scrollView.setVerticalScrollBarEnabled(false);
-        scrollView.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
-        scrollView.setClipToPadding(false);
-        int navH = getNavBarHeight(activity);
-        scrollView.setPadding(dp(activity, 14), 0, dp(activity, 14), navH + dp(activity, 18));
-        sheet.addView(scrollView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        final LinearLayout cardsStack = new LinearLayout(activity);
-        cardsStack.setOrientation(LinearLayout.VERTICAL);
-        scrollView.addView(cardsStack, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final LinearLayout cardsStack = bottomSheet.content;
 
         final Runnable renderCards = new Runnable() {
             @Override
@@ -332,12 +178,14 @@ final class EditHistorySheet {
                 renderCards.run();
             });
         }
+
+        bottomSheet.present(light);
     }
 
     private static void renderCardsStack(
             final Activity activity,
             final LinearLayout stack,
-            final GlassDesign.Palette p,
+            final UiDesign.Palette p,
             final DiffColors dc,
             final Typeface mediumTf,
             final Typeface boldTf,
@@ -357,7 +205,7 @@ final class EditHistorySheet {
             LinearLayout filterCard = new LinearLayout(activity);
             filterCard.setOrientation(LinearLayout.HORIZONTAL);
             filterCard.setGravity(Gravity.CENTER_VERTICAL);
-            filterCard.setBackground(GlassDesign.createGlassCardDrawable(p, dp(activity, 22)));
+            filterCard.setBackground(UiDesign.createCardDrawable(p, dp(activity, p.cardRadiusDp)));
             filterCard.setPadding(dp(activity, 16), dp(activity, 10), dp(activity, 16), dp(activity, 10));
             LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -365,7 +213,7 @@ final class EditHistorySheet {
             stack.addView(filterCard, fLp);
 
             View badge = new View(activity);
-            badge.setBackground(createBadgeDrawable(activity, Color.parseColor("#26A6C8"), gitCompareGlyph()));
+            badge.setBackground(createBadgeDrawable(activity, p, Color.parseColor("#26A6C8"), gitCompareGlyph()));
             LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(activity, 28), dp(activity, 28));
             bLp.rightMargin = dp(activity, 10);
             filterCard.addView(badge, bLp);
@@ -388,7 +236,7 @@ final class EditHistorySheet {
             fs.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             textCol.addView(fs);
 
-            final GlassDesign.PillSwitchView sw = new GlassDesign.PillSwitchView(activity, showUnchangedDiff[0], p);
+            final UiDesign.PillSwitchView sw = new UiDesign.PillSwitchView(activity, showUnchangedDiff[0], p);
             LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(dp(activity, 46), dp(activity, 26));
             swLp.leftMargin = dp(activity, 10);
             filterCard.addView(sw, swLp);
@@ -406,7 +254,7 @@ final class EditHistorySheet {
 
         LinearLayout currentCard = new LinearLayout(activity);
         currentCard.setOrientation(LinearLayout.VERTICAL);
-        currentCard.setBackground(GlassDesign.createGlassCardDrawable(p, dp(activity, 22)));
+        currentCard.setBackground(UiDesign.createCardDrawable(p, dp(activity, p.cardRadiusDp)));
         LinearLayout.LayoutParams ccLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ccLp.bottomMargin = dp(activity, 12);
@@ -420,7 +268,7 @@ final class EditHistorySheet {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         View ccBadge = new View(activity);
-        ccBadge.setBackground(createBadgeDrawable(activity, Color.parseColor("#26A6C8"), checkCircleGlyph()));
+        ccBadge.setBackground(createBadgeDrawable(activity, p, Color.parseColor("#26A6C8"), checkCircleGlyph()));
         LinearLayout.LayoutParams ccbLp = new LinearLayout.LayoutParams(dp(activity, 28), dp(activity, 28));
         ccbLp.rightMargin = dp(activity, 10);
         ccHeader.addView(ccBadge, ccbLp);
@@ -450,7 +298,7 @@ final class EditHistorySheet {
         final String copyLabel = Translator.get(Keys.CopyAction);
         View ccCopy = buildCopyPillButton(activity, dc, p.ripple, copyLabel, copyGlyph(dc.copyText), v -> {
             copyToClipboard(activity, currentEntry.text);
-            showFloatingToast(mainHandler, toastView, hideToastHolder,
+            UiBottomSheet.showToast(toastView, mainHandler, hideToastHolder,
                     Translator.get(Keys.CopiedCurrent));
         });
         ccHeader.addView(ccCopy);
@@ -496,7 +344,7 @@ final class EditHistorySheet {
         if (total >= 2) {
             LinearLayout prevCard = new LinearLayout(activity);
             prevCard.setOrientation(LinearLayout.VERTICAL);
-            prevCard.setBackground(GlassDesign.createGlassCardDrawable(p, dp(activity, 22)));
+            prevCard.setBackground(UiDesign.createCardDrawable(p, dp(activity, p.cardRadiusDp)));
             LinearLayout.LayoutParams pcLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             stack.addView(prevCard, pcLp);
@@ -509,7 +357,7 @@ final class EditHistorySheet {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             View pcBadge = new View(activity);
-            pcBadge.setBackground(createBadgeDrawable(activity, Color.parseColor("#7C4DFF"), historyGlyph()));
+            pcBadge.setBackground(createBadgeDrawable(activity, p, Color.parseColor("#7C4DFF"), historyGlyph()));
             LinearLayout.LayoutParams pcbLp = new LinearLayout.LayoutParams(dp(activity, 28), dp(activity, 28));
             pcbLp.rightMargin = dp(activity, 10);
             pcHeader.addView(pcBadge, pcbLp);
@@ -537,7 +385,7 @@ final class EditHistorySheet {
                     all.append("]\n").append(e.text);
                 }
                 copyToClipboard(activity, all.toString());
-                showFloatingToast(mainHandler, toastView, hideToastHolder,
+                UiBottomSheet.showToast(toastView, mainHandler, hideToastHolder,
                         String.format(Translator.get(Keys.CopiedAllVersions), total));
             });
             pcHeader.addView(copyAllBtn);
@@ -589,7 +437,7 @@ final class EditHistorySheet {
 
                 View rowCopy = buildCopyPillButton(activity, dc, p.ripple, copyLabel, copyGlyph(dc.copyText), v -> {
                     copyToClipboard(activity, entry.text);
-                    showFloatingToast(mainHandler, toastView, hideToastHolder,
+                    UiBottomSheet.showToast(toastView, mainHandler, hideToastHolder,
                             String.format(Translator.get(Keys.CopiedItem), rowLabel));
                 });
                 metaRow.addView(rowCopy);
@@ -638,8 +486,8 @@ final class EditHistorySheet {
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
         pill.setPadding(dp(ctx, 10), dp(ctx, 4), dp(ctx, 10), dp(ctx, 4));
-        pill.setBackground(createSolidPillBg(dc.copyBg, dp(ctx, 14)));
-        pill.setForeground(GlassDesign.createPillRippleOverlay(rippleColor, dp(ctx, 14)));
+        pill.setBackground(createSolidPillBg(dc.copyBg, dp(ctx, 8)));
+        pill.setForeground(UiDesign.createPillRippleOverlay(rippleColor, dp(ctx, 8)));
         pill.setOnClickListener(onClick);
 
         if (icon != null) {
@@ -675,37 +523,11 @@ final class EditHistorySheet {
         } catch (Throwable ignored) {}
     }
 
-    private static void showFloatingToast(
-            Handler handler, TextView toastView, Runnable[] hideHolder, String message) {
-        if (hideHolder[0] != null) {
-            handler.removeCallbacks(hideHolder[0]);
-        }
-        toastView.setText(message);
-        toastView.setVisibility(View.VISIBLE);
-        toastView.animate().cancel();
-        toastView.setTranslationY(dp(toastView.getContext(), 12));
-        toastView.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setDuration(180)
-                .setInterpolator(new DecelerateInterpolator(1.6f))
-                .start();
-
-        Runnable hide = () -> toastView.animate()
-                .alpha(0f)
-                .translationY(dp(toastView.getContext(), 12))
-                .setDuration(180)
-                .withEndAction(() -> toastView.setVisibility(View.GONE))
-                .start();
-        hideHolder[0] = hide;
-        handler.postDelayed(hide, 1800);
-    }
-
     /**
      * Line-by-line LCS diff with inline word-level diff when a delete block pairs cleanly with an add block.
      */
     private static CharSequence buildLineWordDiff(
-            String prevText, String currText, DiffColors dc, GlassDesign.Palette p, boolean showUnchanged) {
+            String prevText, String currText, DiffColors dc, UiDesign.Palette p, boolean showUnchanged) {
         if (prevText == null) prevText = "";
         if (currText == null) currText = "";
 
@@ -791,7 +613,7 @@ final class EditHistorySheet {
     }
 
     private static void appendInlineWordDiff(
-            SpannableStringBuilder ssb, String lineA, String lineB, DiffColors dc, GlassDesign.Palette p) {
+            SpannableStringBuilder ssb, String lineA, String lineB, DiffColors dc, UiDesign.Palette p) {
         List<String> a = tokenizeWords(lineA);
         List<String> b = tokenizeWords(lineB);
         if (a.size() > 120 || b.size() > 120) {
@@ -907,11 +729,14 @@ final class EditHistorySheet {
         return d;
     }
 
-    private static Drawable createBadgeDrawable(Context ctx, int bgColor, VectorGlyph glyph) {
+    private static Drawable createBadgeDrawable(Context ctx, UiDesign.Palette p, int bgColor, VectorGlyph glyph) {
+        boolean solid = p != null && p.usesSolidBadges;
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(bgColor);
-        bg.setCornerRadius(dp(ctx, 9));
-        Drawable fg = new VectorDrawable24(glyph);
+        bg.setColor(solid
+                ? bgColor
+                : Color.argb(28, Color.red(bgColor), Color.green(bgColor), Color.blue(bgColor)));
+        bg.setCornerRadius(dp(ctx, 8));
+        Drawable fg = new VectorDrawable24(solid ? Color.WHITE : bgColor, glyph);
         return new LayerDrawable(new Drawable[]{bg, fg});
     }
 
@@ -921,7 +746,6 @@ final class EditHistorySheet {
 
     private static VectorGlyph checkCircleGlyph() {
         return (c, stroke, fill) -> {
-            stroke.setColor(Color.WHITE);
             stroke.setStrokeWidth(2.0f);
             c.drawCircle(12f, 12f, 8.5f, stroke);
             Path p = new Path();
@@ -934,7 +758,6 @@ final class EditHistorySheet {
 
     private static VectorGlyph historyGlyph() {
         return (c, stroke, fill) -> {
-            stroke.setColor(Color.WHITE);
             stroke.setStrokeWidth(2.0f);
             RectF r = new RectF(4.2f, 4.2f, 19.8f, 19.8f);
             c.drawArc(r, -155f, 295f, false, stroke);
@@ -950,7 +773,6 @@ final class EditHistorySheet {
 
     private static VectorGlyph gitCompareGlyph() {
         return (c, stroke, fill) -> {
-            stroke.setColor(Color.WHITE);
             stroke.setStrokeWidth(2.0f);
             c.drawCircle(17.5f, 17.5f, 2.5f, stroke);
             c.drawCircle(6.5f, 6.5f, 2.5f, stroke);
@@ -970,8 +792,7 @@ final class EditHistorySheet {
     }
 
     private static Drawable copyGlyph(final int color) {
-        return new VectorDrawable24((c, stroke, fill) -> {
-            stroke.setColor(color);
+        return new VectorDrawable24(color, (c, stroke, fill) -> {
             stroke.setStrokeWidth(2.0f);
             c.drawRoundRect(new RectF(8.5f, 8.5f, 20f, 20f), 2.5f, 2.5f, stroke);
             Path back = new Path();
@@ -988,8 +809,7 @@ final class EditHistorySheet {
     }
 
     private static Drawable copyCheckGlyph(final int color) {
-        return new VectorDrawable24((c, stroke, fill) -> {
-            stroke.setColor(color);
+        return new VectorDrawable24(color, (c, stroke, fill) -> {
             stroke.setStrokeWidth(2.0f);
             c.drawRoundRect(new RectF(8.5f, 8.5f, 20f, 20f), 2.5f, 2.5f, stroke);
             Path tick = new Path();
@@ -1015,11 +835,13 @@ final class EditHistorySheet {
         private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        VectorDrawable24(VectorGlyph glyph) {
+        VectorDrawable24(int color, VectorGlyph glyph) {
             this.glyph = glyph;
+            stroke.setColor(color);
             stroke.setStyle(Paint.Style.STROKE);
             stroke.setStrokeCap(Paint.Cap.ROUND);
             stroke.setStrokeJoin(Paint.Join.ROUND);
+            fill.setColor(color);
             fill.setStyle(Paint.Style.FILL);
         }
 
@@ -1039,16 +861,6 @@ final class EditHistorySheet {
         @Override public void setAlpha(int alpha) {}
         @Override public void setColorFilter(ColorFilter colorFilter) {}
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
-    }
-
-    private static int getNavBarHeight(Context ctx) {
-        try {
-            int resId = ctx.getResources().getIdentifier("navigation_bar_height", "dimen", "android");
-            if (resId > 0) {
-                return ctx.getResources().getDimensionPixelSize(resId);
-            }
-        } catch (Throwable ignored) {}
-        return 0;
     }
 
     private static int dp(Context ctx, float dp) {
