@@ -25,3 +25,5 @@
 -keep,allowoptimization,allowobfuscation public class * extends io.github.libxposed.api.XposedModule {
     public <init>();
 }
+-keep class com.magiii.televipnext.features.filters.MessageFilterConfig$* { *; }
+-keep class com.magiii.televipnext.features.translator.TranslatorConfig$* { *; }

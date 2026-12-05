@@ -1,24 +1,37 @@
 package com.magiii.televipnext.settings.ui;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
+import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Choreographer;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
+import android.view.animation.DecelerateInterpolator;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -29,6 +42,12 @@ import com.magiii.televipnext.Clients.ClientManager;
 import com.magiii.televipnext.Configs.ConfigItem;
 import com.magiii.televipnext.Configs.ConfigManager;
 import com.magiii.televipnext.Configs.NativeFeatureTarget;
+import com.magiii.televipnext.features.connections.ProxyScraper;
+import com.magiii.televipnext.features.connections.ProxyScraperConfig;
+import com.magiii.televipnext.features.filters.MessageFilterConfig;
+import com.magiii.televipnext.features.filters.MessageFilterHooks;
+import com.magiii.televipnext.features.translator.TranslatorConfig;
+import com.magiii.televipnext.features.translator.TranslatorHooks;
 import com.magiii.televipnext.features.ghostMode.HidePhone;
 import com.magiii.televipnext.features.media.MediaFileSizeConfig;
 import com.magiii.televipnext.features.media.ShowMediaFileSize;
@@ -47,7 +66,9 @@ import com.magiii.televipnext.virtuals.ActionBar.Theme;
 import com.magiii.televipnext.virtuals.messenger.browser.Browser;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public class SettingsActivity {
 
@@ -82,7 +103,32 @@ public class SettingsActivity {
     private final RestartChangeTracker restartTracker = new RestartChangeTracker();
     private ImageView headerRestartBtn;
     private Runnable onBackClick;
+    private Runnable onWelcomeUnlocked;
+    private WelcomeGate welcomeGate;
+    private boolean welcomeUnlockedForSession = false;
     private boolean lastLightTheme;
+
+    private boolean isSearchActive = false;
+    private int searchAnimGeneration = 0;
+    private SearchOverlayLayout searchOverlay;
+    private LinearLayout normalHeader;
+    private LinearLayout searchHeader;
+    private EditText searchInput;
+    private ImageView searchClearBtn;
+    private ScrollView searchResultsScroll;
+    private LinearLayout searchResultsContainer;
+    private LinearLayout pullHintPill;
+    private ImageView pullHintIcon;
+    private TextView pullHintText;
+    private Boolean lastPullHintReady = null;
+    private int lastSearchHeaderPadTop = 0;
+
+    private final List<SettingsSearchIndex.Entry> searchEntries = new ArrayList<>();
+    private final Map<String, View> searchableRowViews = new HashMap<>();
+    private final Map<String, Runnable> expandableOpenRunners = new HashMap<>();
+    private int indexingTab = TAB_PRIVACY;
+    private String indexingSectionTitle = "";
+    private String indexingTabTitle = "";
 
     public SettingsActivity(Context context) {
         this.context = context;
@@ -107,7 +153,21 @@ public class SettingsActivity {
         return rootView != null && rootView.isAttachedToWindow();
     }
 
+    public void setOnWelcomeUnlocked(Runnable callback) {
+        this.onWelcomeUnlocked = callback;
+    }
+
+    public boolean isWelcomeGateActive() {
+        return welcomeGate != null && welcomeGate.isActive();
+    }
+
     public boolean canSwipeBack(MotionEvent ev) {
+        if (isWelcomeGateActive()) {
+            return true;
+        }
+        if (isSearchActive) {
+            return false;
+        }
         if (currentTab == TAB_PRIVACY) {
             return true;
         }
@@ -120,6 +180,19 @@ public class SettingsActivity {
         return isRtl && width > 0 ? (x >= width - edgeSlop) : (x <= edgeSlop);
     }
 
+    public boolean handleBackPress(boolean invoked) {
+        if (isWelcomeGateActive()) {
+            return false;
+        }
+        if (isSearchActive) {
+            if (invoked) {
+                closeSearch();
+            }
+            return true;
+        }
+        return false;
+    }
+
     public void onHostResume() {
         nativeChipController.refreshNativeChipStates();
         updateHeaderRestartIndicator();
@@ -129,6 +202,10 @@ public class SettingsActivity {
     }
 
     public void onHostDestroy() {
+        destroyWelcomeGate();
+        hideSearchKeyboard();
+        isSearchActive = false;
+        searchAnimGeneration++;
         clearTransientFeedback();
         nativeChipController.clear();
         if (updateListener != null) {
@@ -155,10 +232,16 @@ public class SettingsActivity {
                         tabScrollViews[i].setPadding(0, lastHeaderPadTop, 0, lastNavPadBottom);
                     }
                 }
+                if (searchResultsScroll != null) {
+                    searchResultsScroll.setPadding(0, lastSearchHeaderPadTop, 0, lastNavPadBottom);
+                }
                 if (floatingToastView != null && floatingToastView.getLayoutParams() instanceof FrameLayout.LayoutParams) {
                     FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) floatingToastView.getLayoutParams();
                     lp.bottomMargin = navBottom + dp(22);
                     floatingToastView.setLayoutParams(lp);
+                }
+                if (welcomeGate != null) {
+                    welcomeGate.updateNavBarInset(navBottom);
                 }
             }
             return insets;
@@ -220,6 +303,9 @@ public class SettingsActivity {
 
     private void rebuildUi(boolean light) {
         if (rootView == null) return;
+        hideSearchKeyboard();
+        isSearchActive = false;
+        searchAnimGeneration++;
         clearTransientFeedback();
         nativeChipController.clear();
         if (updateListener != null) {
@@ -233,6 +319,20 @@ public class SettingsActivity {
         tabPager = null;
         headerRestartBtn = null;
         floatingToastView = null;
+        searchOverlay = null;
+        normalHeader = null;
+        searchHeader = null;
+        searchInput = null;
+        searchClearBtn = null;
+        searchResultsScroll = null;
+        searchResultsContainer = null;
+        pullHintPill = null;
+        pullHintIcon = null;
+        pullHintText = null;
+        lastPullHintReady = null;
+        searchEntries.clear();
+        searchableRowViews.clear();
+        expandableOpenRunners.clear();
         for (int i = 0; i < TAB_COUNT; i++) {
             tabScrollViews[i] = null;
             tabContainers[i] = null;
@@ -249,19 +349,20 @@ public class SettingsActivity {
             int statusH = getDimenPx("status_bar_height");
             int navH = appliedNavInsetBottom >= 0 ? appliedNavInsetBottom : getDimenPx("navigation_bar_height");
             lastHeaderPadTop = statusH + dp(108);
+            lastSearchHeaderPadTop = statusH + dp(70);
             lastNavPadBottom = navH + dp(28);
 
-            // 1. 4-page horizontal pager with independent vertical ScrollViews
+            // 1. 4-page horizontal pager with independent Pull-to-Search vertical ScrollViews
             tabPager = new TabPagerView(context);
             for (int i = 0; i < TAB_COUNT; i++) {
-                ScrollView sv = new ScrollView(context);
+                LinearLayout pageCol = new LinearLayout(context);
+                pageCol.setOrientation(LinearLayout.VERTICAL);
+
+                PullToSearchScrollView sv = new PullToSearchScrollView(context, pageCol, p);
                 sv.setVerticalScrollBarEnabled(false);
                 sv.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
                 sv.setClipToPadding(false);
                 sv.setPadding(0, lastHeaderPadTop, 0, lastNavPadBottom);
-
-                LinearLayout pageCol = new LinearLayout(context);
-                pageCol.setOrientation(LinearLayout.VERTICAL);
                 sv.addView(pageCol, new ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -275,12 +376,78 @@ public class SettingsActivity {
 
             populateContent(p);
 
-            // 2. Top Header + Tab Bar overlay
-            LinearLayout floatingHeader = buildFloatingHeader(p, statusH);
-            rootView.addView(floatingHeader, new FrameLayout.LayoutParams(
+            boolean christmas = ChristmasTheme.isActive();
+            if (christmas) {
+                ChristmasDecor.SnowfallOverlayView snowfall =
+                        new ChristmasDecor.SnowfallOverlayView(context, p.light);
+                rootView.addView(snowfall, new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            }
+
+            // 2. Pull-to-Search floating hint pill (shown while pulling down at top)
+            pullHintPill = buildPullHintPill(p);
+            FrameLayout.LayoutParams pullLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            pullLp.topMargin = lastHeaderPadTop + dp(4);
+            rootView.addView(pullHintPill, pullLp);
+
+            // 3. Top Header + Tab Bar overlay
+            normalHeader = buildFloatingHeader(p, statusH);
+            rootView.addView(normalHeader, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 
-            // 3. Floating Toast overlay (for native-feature double-tap hints)
+            if (christmas) {
+                ChristmasDecor.FairyLightsView lights =
+                        new ChristmasDecor.FairyLightsView(context, p.light);
+                FrameLayout.LayoutParams lightsLp = new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT, dp(26), Gravity.TOP);
+                lightsLp.topMargin = Math.max(0, statusH - dp(2));
+                rootView.addView(lights, lightsLp);
+            }
+
+            // 4. Fullscreen Search Overlay (results + header, supports reverse Pull-to-Search dismiss)
+            searchOverlay = new SearchOverlayLayout(context);
+            searchOverlay.setVisibility(View.GONE);
+            searchResultsScroll = buildSearchResultsView();
+            searchOverlay.addView(searchResultsScroll, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            searchHeader = buildSearchHeader(p, statusH);
+            searchOverlay.addView(searchHeader, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+            rootView.addView(searchOverlay, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+            // 5. Full-screen first-run Welcome notice screen (with optional pre-checked @televipnext join)
+            destroyWelcomeGate();
+            if (!welcomeUnlockedForSession && WelcomeGate.shouldShowGate()) {
+                welcomeGate = new WelcomeGate(
+                        context, p, statusH, navH,
+                        new WelcomeGate.Callbacks() {
+                            @Override
+                            public void onUnlocked(boolean justJoined) {
+                                welcomeUnlockedForSession = true;
+                                welcomeGate = null;
+                                if (justJoined) {
+                                    showFloatingToast(Translator.get(Keys.JoinedTeleVip), 2200L);
+                                }
+                                if (onWelcomeUnlocked != null) {
+                                    onWelcomeUnlocked.run();
+                                }
+                            }
+
+                            @Override
+                            public void onCloseRequested() {
+                                if (onBackClick != null) {
+                                    onBackClick.run();
+                                }
+                            }
+                        });
+                rootView.addView(welcomeGate.getView(), new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            }
+
+            // 6. Floating Toast overlay (for native-feature double-tap hints & onboarding feedback)
             floatingToastView = buildFloatingToastView(p);
             FrameLayout.LayoutParams toastLp = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -290,7 +457,7 @@ public class SettingsActivity {
             toastLp.bottomMargin = navH + dp(22);
             rootView.addView(floatingToastView, toastLp);
 
-            floatingHeader.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            normalHeader.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
                 int h = b - t;
                 int targetTop = h + dp(12);
                 if (h > 0 && lastHeaderPadTop != targetTop) {
@@ -299,6 +466,22 @@ public class SettingsActivity {
                         if (tabScrollViews[i] != null) {
                             tabScrollViews[i].setPadding(0, targetTop, 0, lastNavPadBottom);
                         }
+                    }
+                    if (pullHintPill != null && pullHintPill.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+                        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) pullHintPill.getLayoutParams();
+                        lp.topMargin = targetTop + dp(4);
+                        pullHintPill.setLayoutParams(lp);
+                    }
+                }
+            });
+
+            searchHeader.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                int h = b - t;
+                int targetTop = h + dp(12);
+                if (h > 0 && lastSearchHeaderPadTop != targetTop) {
+                    lastSearchHeaderPadTop = targetTop;
+                    if (searchResultsScroll != null) {
+                        searchResultsScroll.setPadding(0, targetTop, 0, lastNavPadBottom);
                     }
                 }
             });
@@ -344,8 +527,9 @@ public class SettingsActivity {
                 Translator.get(Keys.TabTools)
         };
 
+        final boolean christmas = ChristmasTheme.isActive();
         if (p.usesFloatingChrome) {
-            headerBox.setPadding(0, statusH + dp(8), 0, dp(10));
+            headerBox.setPadding(0, statusH + dp(christmas ? 16 : 8), 0, dp(10));
 
             LinearLayout topBar = new LinearLayout(context);
             topBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -398,6 +582,13 @@ public class SettingsActivity {
                 emblemLp.leftMargin = dp(8);
                 brandPill.addView(chevronIv, chevLp);
                 brandPill.addView(updateDot, dotLp);
+                if (christmas) {
+                    ImageView hollyIv = new ImageView(context);
+                    hollyIv.setImageDrawable(ChristmasDecor.createHollyDrawable());
+                    LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(16), dp(16));
+                    hLp.rightMargin = dp(5);
+                    brandPill.addView(hollyIv, hLp);
+                }
                 brandPill.addView(titleTv, titleTextLp);
                 brandPill.addView(emblemIv, emblemLp);
             } else {
@@ -406,6 +597,13 @@ public class SettingsActivity {
                 chevLp.leftMargin = dp(4);
                 brandPill.addView(emblemIv, emblemLp);
                 brandPill.addView(titleTv, titleTextLp);
+                if (christmas) {
+                    ImageView hollyIv = new ImageView(context);
+                    hollyIv.setImageDrawable(ChristmasDecor.createHollyDrawable());
+                    LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(16), dp(16));
+                    hLp.leftMargin = dp(5);
+                    brandPill.addView(hollyIv, hLp);
+                }
                 brandPill.addView(updateDot, dotLp);
                 brandPill.addView(chevronIv, chevLp);
             }
@@ -467,7 +665,7 @@ public class SettingsActivity {
             tabLp.setMargins(dp(14), dp(10), dp(14), 0);
             headerBox.addView(segBar, tabLp);
         } else {
-            headerBox.setPadding(0, statusH, 0, 0);
+            headerBox.setPadding(0, statusH + dp(christmas ? 12 : 0), 0, 0);
 
             // Top Bar: [Back] [Title] [Theme | Restart | About]
             LinearLayout topBar = new LinearLayout(context);
@@ -480,6 +678,14 @@ public class SettingsActivity {
                 if (onBackClick != null) onBackClick.run();
             });
 
+            LinearLayout titleGroup = new LinearLayout(context);
+            titleGroup.setOrientation(LinearLayout.HORIZONTAL);
+            titleGroup.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+            titleGroup.setGravity(Gravity.CENTER_VERTICAL | (isRtl ? Gravity.RIGHT : Gravity.LEFT));
+            titleGroup.setPadding(dp(8), dp(6), dp(8), dp(6));
+            titleGroup.setBackground(UiDesign.createPillRippleOverlay(p.ripple, dp(10)));
+            titleGroup.setOnClickListener(v -> CreditsSheet.show(context, this::rebuildUi));
+
             TextView titleTv = new TextView(context);
             titleTv.setText(Translator.get(Keys.SettingsTitle));
             titleTv.setTextColor(p.textPrimary);
@@ -490,9 +696,23 @@ public class SettingsActivity {
             titleTv.setEllipsize(TextUtils.TruncateAt.END);
             titleTv.setGravity(Gravity.CENTER_VERTICAL | (isRtl ? Gravity.RIGHT : Gravity.LEFT));
             titleTv.setTextAlignment(View.TEXT_ALIGNMENT_GRAVITY);
-            titleTv.setPadding(dp(8), dp(6), dp(8), dp(6));
-            titleTv.setBackground(UiDesign.createPillRippleOverlay(p.ripple, dp(10)));
-            titleTv.setOnClickListener(v -> CreditsSheet.show(context, this::rebuildUi));
+
+            if (christmas) {
+                ImageView hollyIv = new ImageView(context);
+                hollyIv.setImageDrawable(ChristmasDecor.createHollyDrawable());
+                LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(18), dp(18));
+                if (isRtl) {
+                    hLp.rightMargin = dp(6);
+                    titleGroup.addView(hollyIv, hLp);
+                    titleGroup.addView(titleTv);
+                } else {
+                    hLp.leftMargin = dp(6);
+                    titleGroup.addView(titleTv);
+                    titleGroup.addView(hollyIv, hLp);
+                }
+            } else {
+                titleGroup.addView(titleTv);
+            }
 
             ImageView themeBtn = createBorderlessIconButton(p, themeIcon);
             themeBtn.setOnClickListener(v -> toggleTheme(v));
@@ -521,12 +741,12 @@ public class SettingsActivity {
                 topBar.addView(infoSlot, iconLp);
                 topBar.addView(restartBtn, iconLp);
                 topBar.addView(themeBtn, iconLp);
-                topBar.addView(titleTv, titleLp);
+                topBar.addView(titleGroup, titleLp);
                 topBar.addView(backBtn, iconLp);
             } else {
                 titleLp.leftMargin = dp(4);
                 topBar.addView(backBtn, iconLp);
-                topBar.addView(titleTv, titleLp);
+                topBar.addView(titleGroup, titleLp);
                 topBar.addView(themeBtn, iconLp);
                 topBar.addView(restartBtn, iconLp);
                 topBar.addView(infoSlot, iconLp);
@@ -616,13 +836,30 @@ public class SettingsActivity {
 
         LinearLayout appearanceCol = tabContainers[TAB_APPEARANCE];
         if (appearanceCol != null) {
+            indexingTab = TAB_APPEARANCE;
+            indexingTabTitle = getTabTitle(TAB_APPEARANCE);
+            indexingSectionTitle = Translator.get(Keys.UiStyleSettings);
             LinearLayout styleCard = UiStyleSectionBuilder.buildCard(context, p, isRtl, this::onUiStyleChanged);
+            String uiStyleExtra = Translator.get(Keys.UiStyleClean) + " "
+                    + Translator.get(Keys.UiStyleLiquidGlass) + " "
+                    + Translator.get(Keys.UiStyleNeonAurora);
+            registerSearchEntry(Keys.UiStyleSettings, styleCard,
+                    Translator.get(Keys.UiStyleSettings),
+                    Translator.getOrDefault(Keys.UiStyleDesc, null),
+                    null, uiStyleExtra);
+            registerSearchEntry(Keys.ChristmasMode, styleCard,
+                    Translator.get(Keys.ChristmasMode),
+                    Translator.getOrDefault(Keys.ChristmasModeDesc, null),
+                    null, "christmas noel xmas snow santa winter holiday giang sinh tuyet");
             appearanceCol.addView(styleCard, marginLp(hMargin, 0, hMargin, bMargin));
         }
 
         // Render feature sections as grouped surface cards styled by the active UiStyle
         for (SectionData sec : featureSections) {
             int tab = resolveTabForSection(sec.headerKey);
+            indexingTab = tab;
+            indexingTabTitle = getTabTitle(tab);
+            indexingSectionTitle = Translator.get(sec.headerKey);
             LinearLayout pageCol = tabContainers[tab];
             LinearLayout card = buildSectionCard(sec.headerKey, sec.items, p);
             LinearLayout.LayoutParams cardLp = marginLp(hMargin, 0, hMargin, bMargin);
@@ -639,6 +876,9 @@ public class SettingsActivity {
         // Render standalone action items (Developer Channel, Restart App) in Tools tab
         LinearLayout toolsCol = tabContainers[TAB_TOOLS];
         if (!standaloneActions.isEmpty()) {
+            indexingTab = TAB_TOOLS;
+            indexingTabTitle = getTabTitle(TAB_TOOLS);
+            indexingSectionTitle = Translator.get(Keys.SettingsTitle);
             LinearLayout actionsCard = buildActionsCard(standaloneActions, p);
             LinearLayout.LayoutParams actionsLp = marginLp(hMargin, 0, hMargin, bMargin);
             if (toolsCol != null) toolsCol.addView(actionsCard, actionsLp);
@@ -655,7 +895,16 @@ public class SettingsActivity {
 
     private LinearLayout buildSectionCard(String headerKey, List<ConfigItem> items, UiDesign.Palette p) {
         if (Keys.LiquidGlassSettings.equals(headerKey)) {
-            return LiquidGlassSectionBuilder.buildCard(context, p, isRtl);
+            LinearLayout glassCard = LiquidGlassSectionBuilder.buildCard(context, p, isRtl);
+            String glassExtra = Translator.get(Keys.LiquidGlass) + " "
+                    + Translator.get(Keys.LiquidGlassPreset) + " "
+                    + Translator.get(Keys.LiquidGlassExpandAll)
+                    + " glass blur opacity refraction chromatic crystal ios";
+            registerSearchEntry(Keys.LiquidGlassSettings, glassCard,
+                    Translator.get(Keys.LiquidGlassSettings),
+                    Translator.getOrDefault(Keys.LiquidGlass + "Desc", null),
+                    null, glassExtra);
+            return glassCard;
         }
         if (p.usesInsideSectionHeaders) {
             LinearLayout card = createSurfaceCard(p);
@@ -744,7 +993,7 @@ public class SettingsActivity {
 
     private View buildSwitchItemContainer(ConfigItem item, UiDesign.Palette p, boolean hideTopDivider) {
         if (item.isNativeBuiltIn()) {
-            return buildDisabledNativeRow(item, item.getNativeTarget(), p, hideTopDivider, false, true);
+            return buildDisabledNativeRow(item, item.getNativeTarget(), p, hideTopDivider, false, true, null, null);
         }
         LinearLayout wrapper = new LinearLayout(context);
         wrapper.setOrientation(LinearLayout.VERTICAL);
@@ -823,6 +1072,7 @@ public class SettingsActivity {
         });
 
         wrapper.addView(row);
+        registerSearchEntry(item.getKey(), row, Translator.get(item.getKey()), subtitle, null, null);
         return wrapper;
     }
 
@@ -834,7 +1084,8 @@ public class SettingsActivity {
                 ? parentItem.getNativeTarget()
                 : parentItem.getUnifiedNativeChildrenTarget();
         if (unifiedTarget != null) {
-            return buildDisabledNativeRow(parentItem, unifiedTarget, p, hideTopDivider, false, true);
+            return buildDisabledNativeRow(parentItem, unifiedTarget, p, hideTopDivider, false, true,
+                    null, collectChildrenSearchTerms(children));
         }
 
         // Case 2: All switch children are native, but jump to heterogeneous destinations -> muted expandable parent
@@ -961,7 +1212,8 @@ public class SettingsActivity {
                 final ConfigItem child = children.get(i);
                 if (child.isNativeBuiltIn()) {
                     childrenContainer.addView(buildDisabledNativeRow(
-                            child, child.getNativeTarget(), p, false, true, child.getType() == ConfigItem.SWITCH));
+                            child, child.getNativeTarget(), p, false, true, child.getType() == ConfigItem.SWITCH,
+                            parentItem.getKey(), null));
                     continue;
                 }
 
@@ -1009,6 +1261,8 @@ public class SettingsActivity {
                             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
                     childRow.setOnClickListener(v -> showClearDeletedConfirm());
                     childrenContainer.addView(childRow);
+                    registerSearchEntry(child.getKey(), childRow, Translator.get(child.getKey()), childSub,
+                            parentItem.getKey(), null);
                     continue;
                 }
 
@@ -1072,6 +1326,8 @@ public class SettingsActivity {
                 });
 
                 childrenContainer.addView(childRow);
+                registerSearchEntry(child.getKey(), childRow, Translator.get(child.getKey()),
+                        buildSubtitleText(child), parentItem.getKey(), null);
             }
         }
 
@@ -1107,6 +1363,17 @@ public class SettingsActivity {
             childrenContainer.setVisibility(show ? View.VISIBLE : View.GONE);
             if (countBadge != null) {
                 countBadge.chevron.animate().rotation(show ? 180f : 0f).setDuration(180).start();
+            }
+        });
+
+        registerSearchEntry(parentItem.getKey(), parentRow, Translator.get(parentItem.getKey()), subtitle,
+                null, collectChildrenSearchTerms(children));
+        expandableOpenRunners.put(parentItem.getKey(), () -> {
+            if (childrenContainer.getVisibility() != View.VISIBLE) {
+                childrenContainer.setVisibility(View.VISIBLE);
+                if (countBadge != null) {
+                    countBadge.chevron.setRotation(180f);
+                }
             }
         });
 
@@ -1211,7 +1478,8 @@ public class SettingsActivity {
                 if (child == null) continue;
                 if (child.isNativeBuiltIn()) {
                     childrenContainer.addView(buildDisabledNativeRow(
-                            child, child.getNativeTarget(), p, false, true, child.getType() == ConfigItem.SWITCH));
+                            child, child.getNativeTarget(), p, false, true, child.getType() == ConfigItem.SWITCH,
+                            parentItem.getKey(), null));
                 } else if (child.getType() == ConfigItem.TEXT) {
                     childrenContainer.addView(createHairlineDivider(p, dp(32)));
                     LinearLayout childRow = new LinearLayout(context);
@@ -1252,6 +1520,8 @@ public class SettingsActivity {
                             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
                     childRow.setOnClickListener(v -> showClearDeletedConfirm());
                     childrenContainer.addView(childRow);
+                    registerSearchEntry(child.getKey(), childRow, Translator.get(child.getKey()), childSub,
+                            parentItem.getKey(), null);
                 }
             }
         }
@@ -1260,6 +1530,15 @@ public class SettingsActivity {
             boolean show = childrenContainer.getVisibility() != View.VISIBLE;
             childrenContainer.setVisibility(show ? View.VISIBLE : View.GONE);
             chevronIv.animate().rotation(show ? 180f : 0f).setDuration(180).start();
+        });
+
+        registerSearchEntry(parentItem.getKey(), parentRow, Translator.get(parentItem.getKey()), subtitle,
+                null, collectChildrenSearchTerms(children));
+        expandableOpenRunners.put(parentItem.getKey(), () -> {
+            if (childrenContainer.getVisibility() != View.VISIBLE) {
+                childrenContainer.setVisibility(View.VISIBLE);
+                chevronIv.setRotation(180f);
+            }
         });
 
         return wrapper;
@@ -1277,7 +1556,7 @@ public class SettingsActivity {
 
     private View buildTextItemContainer(ConfigItem item, UiDesign.Palette p, boolean hideTopDivider) {
         if (item.isNativeBuiltIn()) {
-            return buildDisabledNativeRow(item, item.getNativeTarget(), p, hideTopDivider, false, false);
+            return buildDisabledNativeRow(item, item.getNativeTarget(), p, hideTopDivider, false, false, null, null);
         }
         LinearLayout wrapper = new LinearLayout(context);
         wrapper.setOrientation(LinearLayout.VERTICAL);
@@ -1303,6 +1582,9 @@ public class SettingsActivity {
         boolean isCopyAttribution = Keys.SayWhereCopyCameFrom.equals(key);
         boolean isShowMediaFileSize = Keys.ShowMediaFileSize.equals(key);
         boolean isBottomBarTabs = Keys.HideBottomBarTabs.equals(key);
+        boolean isProxyScraper = Keys.ProxyScraper.equals(key);
+        boolean isMessageFilters = Keys.MessageFilters.equals(key);
+        boolean isTranslatorProvider = Keys.TranslatorProvider.equals(key);
 
         ImageView iconBadge = null;
         LinearLayout.LayoutParams iconLp = null;
@@ -1355,7 +1637,7 @@ public class SettingsActivity {
         }
 
         boolean isInlinePicker = isCalendar || isDownloadSpeed || isAlwaysShowProxy || isHidePhone;
-        boolean isSheetPicker = isCopyAttribution || isShowMediaFileSize || isBottomBarTabs;
+        boolean isSheetPicker = isCopyAttribution || isShowMediaFileSize || isBottomBarTabs || isProxyScraper || isMessageFilters || isTranslatorProvider;
         LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
 
         if (isInlinePicker) {
@@ -1424,12 +1706,16 @@ public class SettingsActivity {
                     applyChoice.run();
                 }
             });
+            registerSearchEntry(key, row, Translator.get(key), subtitle, null, String.join(" ", options));
             return wrapper;
         } else if (isSheetPicker) {
             TextView valTv = new TextView(context);
             valTv.setTextColor(p.accentBlue);
             valTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
             valTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            valTv.setSingleLine(true);
+            valTv.setEllipsize(TextUtils.TruncateAt.END);
+            valTv.setMaxWidth(dp(145));
             GradientDrawable pill = new GradientDrawable();
             pill.setColor(p.accentSoft);
             pill.setCornerRadius(dp(10));
@@ -1440,6 +1726,12 @@ public class SettingsActivity {
                 valTv.setText(getCopyAttributionLabel(CopyAttributionConfig.isEnabled()));
             } else if (isShowMediaFileSize) {
                 valTv.setText(getMediaFileSizeLabel());
+            } else if (isProxyScraper) {
+                valTv.setText(getProxyScraperLabel());
+            } else if (isMessageFilters) {
+                valTv.setText(getMessageFiltersLabel());
+            } else if (isTranslatorProvider) {
+                valTv.setText(getTranslatorProviderLabel());
             } else {
                 valTv.setText(getBottomBarTabsLabel());
             }
@@ -1474,6 +1766,36 @@ public class SettingsActivity {
                             ShowMediaFileSize.init();
                         }
                     });
+                } else if (isProxyScraper) {
+                    ProxyScraperSheet.show(context, p, () -> {
+                        boolean enabled = ProxyScraperConfig.isEnabled();
+                        item.setEnable(enabled);
+                        valTv.setText(getProxyScraperLabel());
+                        if (enabled) {
+                            ProxyScraper.init();
+                        }
+                    });
+                } else if (isMessageFilters) {
+                    nativeChipController.confirmNativeConflictIfNeeded(item, () ->
+                            MessageFilterSheet.show(context, p, () -> {
+                                boolean enabled = MessageFilterConfig.isEnabled();
+                                item.setEnable(enabled);
+                                valTv.setText(getMessageFiltersLabel());
+                                if (enabled) {
+                                    MessageFilterHooks.init();
+                                }
+                                MessageFilterHooks.refreshVisibleViews();
+                            }));
+                } else if (isTranslatorProvider) {
+                    nativeChipController.confirmNativeConflictIfNeeded(item, () ->
+                            TranslatorSheet.show(context, p, () -> {
+                                boolean enabled = TranslatorConfig.isEnabled();
+                                item.setEnable(enabled);
+                                valTv.setText(getTranslatorProviderLabel());
+                                if (enabled) {
+                                    TranslatorHooks.init();
+                                }
+                            }));
                 } else {
                     nativeChipController.confirmNativeConflictIfNeeded(item, () ->
                             BottomBarTabsSheet.show(context, p, () -> {
@@ -1511,6 +1833,24 @@ public class SettingsActivity {
         }
 
         wrapper.addView(row);
+        String extraTerms = null;
+        if (isProxyScraper) {
+            extraTerms = Translator.get(Keys.ProxyScraperRowTitle) + " "
+                    + Translator.get(Keys.ProxyScraperRemoveDeadTitle) + " "
+                    + Translator.get(Keys.ProxyScraperSourcesTitle) + " mtproto channel";
+        } else if (isMessageFilters) {
+            extraTerms = Translator.get(Keys.FilterTabRules) + " "
+                    + Translator.get(Keys.FilterTabShadowBan) + " "
+                    + Translator.get(Keys.FilterPresetsTitle) + " "
+                    + Translator.get(Keys.FilterHideBlockedTitle)
+                    + " keyword filter anti-ad shadow ban block spam";
+        } else if (isTranslatorProvider) {
+            extraTerms = Translator.get(Keys.TranslatorSectionProvider) + " "
+                    + Translator.get(Keys.TranslatorUnlockChatTitle) + " "
+                    + Translator.get(Keys.TranslatorTargetLangTitle)
+                    + " google bing yandex deepl deeplx openai chatgpt gemini deepseek translate";
+        }
+        registerSearchEntry(key, row, Translator.get(key), subtitle, null, extraTerms);
         return wrapper;
     }
 
@@ -1563,7 +1903,9 @@ public class SettingsActivity {
             UiDesign.Palette p,
             boolean hideTopDivider,
             boolean isChild,
-            boolean useDisabledSwitch) {
+            boolean useDisabledSwitch,
+            String parentKey,
+            String extraTerms) {
         LinearLayout wrapper = new LinearLayout(context);
         wrapper.setOrientation(LinearLayout.VERTICAL);
 
@@ -1642,6 +1984,7 @@ public class SettingsActivity {
         }
 
         wrapper.addView(row);
+        registerSearchEntry(item.getKey(), row, Translator.get(item.getKey()), subtitle, parentKey, extraTerms);
         return wrapper;
     }
 
@@ -1713,6 +2056,14 @@ public class SettingsActivity {
 
     private void clearTransientFeedback() {
         hideFloatingToastImmediate();
+    }
+
+    private void destroyWelcomeGate() {
+        if (welcomeGate != null) {
+            WelcomeGate gate = welcomeGate;
+            welcomeGate = null;
+            gate.destroy();
+        }
     }
 
     private String getClientDisplayName() {
@@ -1845,6 +2196,29 @@ public class SettingsActivity {
                 Translator.get(Keys.BottomTabsHidden));
     }
 
+    private String getProxyScraperLabel() {
+        return ProxyScraperConfig.formatSummaryLabel(
+                ProxyScraperConfig.isEnabled(),
+                ProxyScraperConfig.getChannels(),
+                Translator.get(Keys.ProxyScraperOff));
+    }
+
+    private String getMessageFiltersLabel() {
+        return MessageFilterConfig.formatSummaryLabel(
+                MessageFilterConfig.getState(),
+                Translator.get(Keys.FilterStatusOff),
+                Translator.get(Keys.FilterStatusOn),
+                Translator.get(Keys.FilterStatusRules),
+                Translator.get(Keys.FilterStatusBans),
+                Translator.get(Keys.FilterStatusRulesBans));
+    }
+
+    private String getTranslatorProviderLabel() {
+        return TranslatorConfig.formatSummaryLabel(
+                TranslatorConfig.getState(),
+                Translator.get(Keys.TranslatorStatusOff));
+    }
+
     private LinearLayout.LayoutParams marginLp(int l, int t, int r, int b) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -1859,6 +2233,904 @@ public class SettingsActivity {
 
     private int dp(float v) {
         return Math.round(v * context.getResources().getDisplayMetrics().density);
+    }
+
+    // -------------------------------------------------------------------------
+    // Pull-to-Search & Cross-Tab Search Overlay
+    // -------------------------------------------------------------------------
+
+    private String getTabTitle(int tab) {
+        switch (tab) {
+            case TAB_PRIVACY:
+                return Translator.get(Keys.TabPrivacy);
+            case TAB_CHATS:
+                return Translator.get(Keys.TabChats);
+            case TAB_APPEARANCE:
+                return Translator.get(Keys.TabAppearance);
+            default:
+                return Translator.get(Keys.TabTools);
+        }
+    }
+
+    private void registerSearchEntry(
+            String key,
+            View targetRow,
+            String title,
+            String subtitle,
+            String parentKey,
+            String extraTerms) {
+        if (key == null || key.isEmpty() || targetRow == null) return;
+        searchableRowViews.put(key, targetRow);
+        searchEntries.add(new SettingsSearchIndex.Entry(
+                key, indexingTab, title, subtitle,
+                indexingSectionTitle, indexingTabTitle,
+                key, parentKey, extraTerms));
+    }
+
+    private String collectChildrenSearchTerms(List<ConfigItem> children) {
+        if (children == null || children.isEmpty()) return null;
+        StringBuilder sb = new StringBuilder();
+        for (ConfigItem c : children) {
+            if (c == null || c.getKey() == null) continue;
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(Translator.get(c.getKey()));
+            String cSub = buildSubtitleText(c);
+            if (cSub != null && !cSub.isEmpty()) {
+                sb.append(' ').append(cSub);
+            }
+        }
+        return sb.toString();
+    }
+
+    private LinearLayout buildPullHintPill(UiDesign.Palette p) {
+        LinearLayout pill = new LinearLayout(context);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(dp(14), dp(8), dp(16), dp(8));
+        pill.setBackground(UiDesign.createPillDrawable(p, dp(20)));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            pill.setElevation(dp(4));
+        }
+
+        pullHintIcon = new ImageView(context);
+        pullHintIcon.setImageDrawable(UiDesign.UiIcons.searchIcon(p.textSecondary));
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(16), dp(16));
+
+        pullHintText = new TextView(context);
+        pullHintText.setText(Translator.get(Keys.PullToSearch));
+        pullHintText.setTextColor(p.textSecondary);
+        pullHintText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        pullHintText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        pullHintText.setSingleLine(true);
+
+        if (isRtl) {
+            iconLp.leftMargin = dp(7);
+            pill.addView(pullHintText);
+            pill.addView(pullHintIcon, iconLp);
+        } else {
+            iconLp.rightMargin = dp(7);
+            pill.addView(pullHintIcon, iconLp);
+            pill.addView(pullHintText);
+        }
+        pill.setVisibility(View.GONE);
+        pill.setAlpha(0f);
+        return pill;
+    }
+
+    private void updatePullHint(float damped, float trigger, UiDesign.Palette p, boolean ready) {
+        if (pullHintPill == null || pullHintIcon == null || pullHintText == null) return;
+        float progress = Math.max(0f, Math.min(1f, damped / Math.max(1f, trigger)));
+        if (progress < 0.08f) {
+            if (pullHintPill.getVisibility() != View.GONE) {
+                pullHintPill.setVisibility(View.GONE);
+            }
+            return;
+        }
+        if (pullHintPill.getVisibility() != View.VISIBLE) {
+            pullHintPill.setVisibility(View.VISIBLE);
+        }
+        pullHintPill.setAlpha(Math.min(1f, progress * 1.15f));
+        float scale = 0.86f + 0.14f * progress;
+        pullHintPill.setScaleX(scale);
+        pullHintPill.setScaleY(scale);
+
+        int tint = ready ? p.accentBlue : p.textSecondary;
+        if (lastPullHintReady == null || lastPullHintReady != ready) {
+            lastPullHintReady = ready;
+            pullHintIcon.setImageDrawable(UiDesign.UiIcons.searchIcon(tint));
+            pullHintText.setTextColor(tint);
+            pullHintText.setText(Translator.get(ready ? Keys.ReleaseToSearch : Keys.PullToSearch));
+        }
+    }
+
+    private void hidePullHint() {
+        lastPullHintReady = null;
+        if (pullHintPill == null) return;
+        pullHintPill.animate().cancel();
+        pullHintPill.setVisibility(View.GONE);
+        pullHintPill.setAlpha(0f);
+    }
+
+    private LinearLayout buildSearchHeader(UiDesign.Palette p, int statusH) {
+        LinearLayout headerBox = new LinearLayout(context);
+        headerBox.setOrientation(LinearLayout.VERTICAL);
+        headerBox.setBackground(UiDesign.createTopScrimDrawable(p));
+        headerBox.setPadding(0, statusH + dp(8), 0, dp(10));
+
+        LinearLayout bar = new LinearLayout(context);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(12), 0, dp(14), 0);
+
+        ImageView backBtn = p.usesFloatingChrome
+                ? createCircleIconButton(p, UiDesign.UiIcons.backArrow(p.textPrimary))
+                : createBorderlessIconButton(p, UiDesign.UiIcons.backArrow(p.textPrimary));
+        backBtn.setOnClickListener(v -> closeSearch());
+
+        LinearLayout fieldPill = new LinearLayout(context);
+        fieldPill.setOrientation(LinearLayout.HORIZONTAL);
+        fieldPill.setGravity(Gravity.CENTER_VERTICAL);
+        fieldPill.setMinimumHeight(dp(42));
+        fieldPill.setPadding(dp(12), dp(4), dp(8), dp(4));
+        fieldPill.setBackground(UiDesign.createPillDrawable(p, dp(21)));
+
+        ImageView iconIv = new ImageView(context);
+        iconIv.setImageDrawable(UiDesign.UiIcons.searchIcon(p.textMuted));
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(18), dp(18));
+
+        searchInput = new EditText(context);
+        searchInput.setBackground(null);
+        searchInput.setHint(Translator.get(Keys.SearchSettingsHint));
+        searchInput.setTextColor(p.textPrimary);
+        searchInput.setHintTextColor(p.textMuted);
+        searchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        searchInput.setSingleLine(true);
+        searchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        searchInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        searchInput.setGravity(Gravity.CENTER_VERTICAL | (isRtl ? Gravity.RIGHT : Gravity.LEFT));
+        searchInput.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        searchInput.setPadding(dp(4), dp(6), dp(4), dp(6));
+
+        searchClearBtn = new ImageView(context);
+        searchClearBtn.setImageDrawable(UiDesign.UiIcons.closeIcon(p.textSecondary));
+        searchClearBtn.setScaleType(ImageView.ScaleType.CENTER);
+        searchClearBtn.setPadding(dp(6), dp(6), dp(6), dp(6));
+        searchClearBtn.setBackground(UiDesign.createPillRippleOverlay(p.ripple, dp(16)));
+        searchClearBtn.setVisibility(View.GONE);
+        searchClearBtn.setOnClickListener(v -> {
+            if (searchInput != null) {
+                searchInput.setText("");
+            }
+        });
+
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        if (isRtl) {
+            iconLp.leftMargin = dp(8);
+            clearLp.rightMargin = dp(4);
+            fieldPill.addView(searchClearBtn, clearLp);
+            fieldPill.addView(searchInput, inputLp);
+            fieldPill.addView(iconIv, iconLp);
+        } else {
+            iconLp.rightMargin = dp(8);
+            clearLp.leftMargin = dp(4);
+            fieldPill.addView(iconIv, iconLp);
+            fieldPill.addView(searchInput, inputLp);
+            fieldPill.addView(searchClearBtn, clearLp);
+        }
+
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                String q = s != null ? s.toString() : "";
+                if (searchClearBtn != null) {
+                    searchClearBtn.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
+                }
+                renderSearchResults(q);
+            }
+        });
+        searchInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                hideSearchKeyboard();
+                return true;
+            }
+            return false;
+        });
+
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        if (isRtl) {
+            pillLp.rightMargin = dp(8);
+            bar.addView(fieldPill, pillLp);
+            bar.addView(backBtn, backLp);
+        } else {
+            pillLp.leftMargin = dp(8);
+            bar.addView(backBtn, backLp);
+            bar.addView(fieldPill, pillLp);
+        }
+
+        headerBox.addView(bar, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        return headerBox;
+    }
+
+    private ScrollView buildSearchResultsView() {
+        ScrollView sv = new ScrollView(context);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        sv.setClipToPadding(false);
+        sv.setPadding(0, lastSearchHeaderPadTop, 0, lastNavPadBottom);
+
+        searchResultsContainer = new LinearLayout(context);
+        searchResultsContainer.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(searchResultsContainer, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return sv;
+    }
+
+    private void cancelSearchAnimations() {
+        if (searchOverlay != null) searchOverlay.animate().withEndAction(null).cancel();
+        if (searchHeader != null) searchHeader.animate().withEndAction(null).cancel();
+        if (searchResultsScroll != null) searchResultsScroll.animate().withEndAction(null).cancel();
+        if (normalHeader != null) normalHeader.animate().withEndAction(null).cancel();
+        if (tabPager != null) tabPager.animate().withEndAction(null).cancel();
+    }
+
+    private void resetSearchOverlayHidden() {
+        if (searchInput != null) {
+            searchInput.clearFocus();
+            searchInput.setText("");
+        }
+        if (searchOverlay != null) {
+            searchOverlay.setVisibility(View.GONE);
+            searchOverlay.setAlpha(1f);
+            searchOverlay.setTranslationY(0f);
+            searchOverlay.setScaleX(1f);
+            searchOverlay.setScaleY(1f);
+        }
+        if (searchHeader != null) {
+            searchHeader.setAlpha(1f);
+            searchHeader.setTranslationY(0f);
+        }
+        if (searchResultsScroll != null) {
+            searchResultsScroll.setAlpha(1f);
+        }
+    }
+
+    private void resetUnderlyingHidden() {
+        if (normalHeader != null) {
+            normalHeader.setVisibility(View.GONE);
+            normalHeader.setAlpha(1f);
+        }
+        if (tabPager != null) {
+            tabPager.setVisibility(View.GONE);
+            tabPager.setAlpha(1f);
+            tabPager.setTranslationY(0f);
+        }
+    }
+
+    private static final float PULL_MAX_DP = 96f;
+    private static final float PULL_TRIGGER_DP = 62f;
+
+    private static float computeDampedPull(float rawPull, float maxPullPx) {
+        if (rawPull <= 0f || maxPullPx <= 0f) return 0f;
+        return maxPullPx * (1f - (float) Math.exp(-rawPull / (maxPullPx * 1.35f)));
+    }
+
+    private void openSearch() {
+        if (isSearchActive || searchOverlay == null || searchHeader == null || searchResultsScroll == null
+                || normalHeader == null || tabPager == null) {
+            return;
+        }
+        isSearchActive = true;
+        searchAnimGeneration++;
+        searchOverlay.resetPullState();
+        cancelSearchAnimations();
+        hidePullHint();
+        resetUnderlyingHidden();
+
+        searchOverlay.setVisibility(View.VISIBLE);
+        searchOverlay.setAlpha(1f);
+        searchOverlay.setTranslationY(0f);
+        searchOverlay.setScaleX(1f);
+        searchOverlay.setScaleY(1f);
+
+        searchHeader.setAlpha(0f);
+        searchHeader.setTranslationY(-dp(12));
+        searchHeader.animate().alpha(1f).translationY(0f).setDuration(160).start();
+
+        searchResultsScroll.setAlpha(0f);
+        searchResultsScroll.scrollTo(0, 0);
+        searchResultsScroll.animate().alpha(1f).setDuration(160).start();
+
+        if (searchInput != null) {
+            searchInput.setText("");
+            searchInput.requestFocus();
+            uiHandler.postDelayed(() -> {
+                if (!isSearchActive || searchInput == null) return;
+                try {
+                    searchInput.requestFocus();
+                    InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT);
+                    }
+                } catch (Throwable ignored) {}
+            }, 60);
+        }
+        renderSearchResults("");
+    }
+
+    private void closeSearch() {
+        if (!isSearchActive) return;
+        isSearchActive = false;
+        searchAnimGeneration++;
+        if (searchOverlay != null) {
+            searchOverlay.resetPullState();
+        }
+        hideSearchKeyboard();
+        cancelSearchAnimations();
+        resetSearchOverlayHidden();
+        if (normalHeader != null) {
+            normalHeader.setVisibility(View.VISIBLE);
+            normalHeader.setAlpha(1f);
+        }
+        if (tabPager != null) {
+            tabPager.setVisibility(View.VISIBLE);
+            tabPager.setAlpha(1f);
+            tabPager.setTranslationY(0f);
+        }
+    }
+
+    private void hideSearchKeyboard() {
+        try {
+            InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                View tokenView = searchInput != null ? searchInput : rootView;
+                if (tokenView != null) {
+                    imm.hideSoftInputFromWindow(tokenView.getWindowToken(), 0);
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void renderSearchResults(String query) {
+        if (searchResultsContainer == null || currentPalette == null) return;
+        UiDesign.Palette p = currentPalette;
+        searchResultsContainer.removeAllViews();
+
+        int hMargin = dp(p.usesFloatingChrome ? 12 : 14);
+        String trimmed = query != null ? query.trim() : "";
+        if (trimmed.isEmpty()) {
+            searchResultsContainer.addView(buildSearchEmptyState(
+                    p, Translator.get(Keys.SearchSettingsHint)));
+            return;
+        }
+
+        List<SettingsSearchIndex.Entry> hits = SettingsSearchIndex.search(searchEntries, trimmed);
+        if (hits.isEmpty()) {
+            searchResultsContainer.addView(buildSearchEmptyState(
+                    p, Translator.get(Keys.SearchNoResults)));
+            return;
+        }
+
+        LinearLayout card = createSurfaceCard(p);
+        for (int i = 0; i < hits.size(); i++) {
+            final SettingsSearchIndex.Entry entry = hits.get(i);
+            if (i > 0) {
+                card.addView(createHairlineDivider(p));
+            }
+            card.addView(buildSearchResultRow(entry, p));
+        }
+        searchResultsContainer.addView(card, marginLp(hMargin, 0, hMargin, dp(16)));
+    }
+
+    private LinearLayout buildSearchEmptyState(UiDesign.Palette p, String message) {
+        LinearLayout box = new LinearLayout(context);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(28), dp(52), dp(28), dp(24));
+
+        ImageView iv = new ImageView(context);
+        iv.setImageDrawable(UiDesign.UiIcons.searchIcon(p.textMuted));
+        iv.setAlpha(0.65f);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        iconLp.bottomMargin = dp(10);
+        box.addView(iv, iconLp);
+
+        TextView tv = new TextView(context);
+        tv.setText(message);
+        tv.setTextColor(p.textMuted);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        tv.setGravity(Gravity.CENTER);
+        box.addView(tv);
+        return box;
+    }
+
+    private View buildSearchResultRow(SettingsSearchIndex.Entry entry, UiDesign.Palette p) {
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(12), dp(16), dp(12));
+        row.setMinimumHeight(dp(52));
+        row.setBackground(UiDesign.createRowRipple(p.ripple));
+
+        LinearLayout textCol = new LinearLayout(context);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        textCol.setGravity(isRtl ? Gravity.RIGHT : Gravity.LEFT);
+
+        TextView titleTv = new TextView(context);
+        titleTv.setText(entry.title);
+        titleTv.setTextColor(p.textPrimary);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        titleTv.setGravity(isRtl ? Gravity.RIGHT : Gravity.LEFT);
+        titleTv.setTextAlignment(View.TEXT_ALIGNMENT_GRAVITY);
+        textCol.addView(titleTv);
+
+        if (entry.subtitle != null && !entry.subtitle.isEmpty()) {
+            TextView subTv = new TextView(context);
+            subTv.setText(entry.subtitle);
+            subTv.setTextColor(p.textSecondary);
+            subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            subTv.setMaxLines(2);
+            subTv.setEllipsize(TextUtils.TruncateAt.END);
+            subTv.setGravity(isRtl ? Gravity.RIGHT : Gravity.LEFT);
+            subTv.setTextAlignment(View.TEXT_ALIGNMENT_GRAVITY);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            subLp.topMargin = dp(2f);
+            textCol.addView(subTv, subLp);
+        }
+
+        String pathText = entry.sectionTitle != null && !entry.sectionTitle.isEmpty()
+                && !entry.sectionTitle.equals(entry.tabTitle)
+                ? entry.tabTitle + " · " + entry.sectionTitle
+                : entry.tabTitle;
+        TextView pathBadge = new TextView(context);
+        pathBadge.setText(pathText);
+        pathBadge.setTextColor(p.accentBlue);
+        pathBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        pathBadge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        pathBadge.setSingleLine(true);
+        pathBadge.setMaxWidth(dp(135));
+        pathBadge.setEllipsize(TextUtils.TruncateAt.END);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setColor(p.accentSoft);
+        badgeBg.setCornerRadius(dp(8));
+        pathBadge.setBackground(badgeBg);
+        pathBadge.setPadding(dp(8), dp(3.5f), dp(8), dp(3.5f));
+
+        LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        if (isRtl) {
+            badgeLp.rightMargin = dp(10);
+            row.addView(pathBadge, badgeLp);
+            row.addView(textCol, textLp);
+        } else {
+            textLp.rightMargin = dp(10);
+            row.addView(textCol, textLp);
+            row.addView(pathBadge, badgeLp);
+        }
+
+        row.setOnClickListener(v -> navigateToSearchResult(entry));
+        return row;
+    }
+
+    private void navigateToSearchResult(SettingsSearchIndex.Entry entry) {
+        if (entry == null) return;
+        closeSearch();
+
+        final int targetTab = Math.max(0, Math.min(TAB_COUNT - 1, entry.tabIndex));
+        if (tabPager != null) {
+            tabPager.springToTab(targetTab, 0f);
+        }
+        if (entry.parentKey != null) {
+            Runnable openParent = expandableOpenRunners.get(entry.parentKey);
+            if (openParent != null) {
+                openParent.run();
+            }
+        }
+
+        final View targetView = searchableRowViews.get(entry.key);
+        final ScrollView scroll = tabScrollViews[targetTab];
+        final LinearLayout container = tabContainers[targetTab];
+        final UiDesign.Palette p = currentPalette;
+        if (targetView == null || scroll == null || container == null) return;
+
+        scroll.post(() -> {
+            int relTop = computeRelativeTop(targetView, container);
+            int scrollTarget = Math.max(0, relTop - dp(24));
+            scroll.smoothScrollTo(0, scrollTarget);
+            if (p != null) {
+                pulseHighlightRow(targetView, p);
+            }
+        });
+    }
+
+    private static int computeRelativeTop(View view, ViewGroup ancestor) {
+        int top = 0;
+        View current = view;
+        while (current != null && current != ancestor) {
+            top += current.getTop();
+            ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+        return top;
+    }
+
+    private void pulseHighlightRow(final View target, UiDesign.Palette p) {
+        if (target == null || p == null) return;
+        final Drawable prevFg = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? target.getForeground() : null;
+        final ColorDrawable overlay = new ColorDrawable(Color.argb(
+                p.light ? 56 : 78,
+                Color.red(p.accentBlue),
+                Color.green(p.accentBlue),
+                Color.blue(p.accentBlue)));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            target.setForeground(overlay);
+        }
+
+        ValueAnimator anim = ValueAnimator.ofInt(p.light ? 56 : 78, 0);
+        anim.setStartDelay(160);
+        anim.setDuration(750);
+        anim.addUpdateListener(a -> overlay.setAlpha((Integer) a.getAnimatedValue()));
+        anim.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    target.setForeground(prevFg);
+                }
+            }
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    target.setForeground(prevFg);
+                }
+            }
+        });
+        anim.start();
+    }
+
+    private final class PullToSearchScrollView extends ScrollView {
+        private final View pullTarget;
+        private final UiDesign.Palette palette;
+        private final int touchSlop;
+        private final float maxPullPx;
+        private final float triggerPullPx;
+        private float downX;
+        private float downY;
+        private float pullStartY;
+        private boolean isPulling;
+        private boolean hapticFired;
+        private float currentDamped;
+
+        PullToSearchScrollView(Context ctx, View pullTarget, UiDesign.Palette palette) {
+            super(ctx);
+            this.pullTarget = pullTarget;
+            this.palette = palette;
+            this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
+            this.maxPullPx = dp(PULL_MAX_DP);
+            this.triggerPullPx = dp(PULL_TRIGGER_DP);
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            if (isSearchActive) return false;
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                downX = ev.getX();
+                downY = ev.getY();
+                isPulling = false;
+                hapticFired = false;
+                currentDamped = 0f;
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                if (getScrollY() > 0) {
+                    downX = ev.getX();
+                    downY = ev.getY();
+                } else {
+                    float dx = ev.getX() - downX;
+                    float dy = ev.getY() - downY;
+                    if (dy > touchSlop && dy > Math.abs(dx) * 1.25f) {
+                        startPull(ev);
+                        return true;
+                    }
+                }
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                if (isPulling) {
+                    finishPull(false);
+                    return true;
+                }
+            }
+            return super.onInterceptTouchEvent(ev);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (isSearchActive) return false;
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                downX = ev.getX();
+                downY = ev.getY();
+                isPulling = false;
+                hapticFired = false;
+                currentDamped = 0f;
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                if (!isPulling) {
+                    if (getScrollY() > 0) {
+                        downX = ev.getX();
+                        downY = ev.getY();
+                    } else {
+                        float dx = ev.getX() - downX;
+                        float dy = ev.getY() - downY;
+                        if (dy > touchSlop && dy > Math.abs(dx) * 1.25f) {
+                            startPull(ev);
+                        }
+                    }
+                }
+                if (isPulling) {
+                    currentDamped = computeDampedPull(ev.getY() - pullStartY, maxPullPx);
+                    pullTarget.setTranslationY(currentDamped);
+                    boolean ready = currentDamped >= triggerPullPx;
+                    if (ready && !hapticFired) {
+                        hapticFired = true;
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                    } else if (!ready) {
+                        hapticFired = false;
+                    }
+                    updatePullHint(currentDamped, triggerPullPx, palette, ready);
+                    return true;
+                }
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                if (isPulling) {
+                    boolean triggerOpen = (action == MotionEvent.ACTION_UP) && (currentDamped >= triggerPullPx);
+                    finishPull(triggerOpen);
+                    return true;
+                }
+            }
+            return super.onTouchEvent(ev);
+        }
+
+        private void startPull(MotionEvent ev) {
+            isPulling = true;
+            pullStartY = ev.getY();
+            hapticFired = false;
+            currentDamped = 0f;
+            pullTarget.animate().cancel();
+            if (getParent() != null) {
+                getParent().requestDisallowInterceptTouchEvent(true);
+            }
+            MotionEvent cancel = MotionEvent.obtain(ev);
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            super.onTouchEvent(cancel);
+            cancel.recycle();
+        }
+
+        private void finishPull(boolean openAfterSnap) {
+            isPulling = false;
+            currentDamped = 0f;
+            hidePullHint();
+            pullTarget.animate()
+                    .translationY(0f)
+                    .setDuration(180)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .start();
+            if (openAfterSnap) {
+                openSearch();
+            }
+        }
+    }
+
+    private final class SearchOverlayLayout extends FrameLayout {
+        private final int touchSlop;
+        private final float maxPullPx;
+        private final float triggerPullPx;
+        private float downRawX;
+        private float downRawY;
+        private float pullStartRawY;
+        private boolean startedInHeader;
+        private boolean isPulling;
+        private boolean hapticFired;
+        private float currentDamped;
+
+        SearchOverlayLayout(Context ctx) {
+            super(ctx);
+            this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
+            this.maxPullPx = dp(PULL_MAX_DP);
+            this.triggerPullPx = dp(PULL_TRIGGER_DP);
+        }
+
+        void resetPullState() {
+            isPulling = false;
+            hapticFired = false;
+            currentDamped = 0f;
+        }
+
+        private boolean canPullDown() {
+            return startedInHeader || searchResultsScroll == null || searchResultsScroll.getScrollY() == 0;
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            if (!isSearchActive) return false;
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                downRawX = ev.getRawX();
+                downRawY = ev.getRawY();
+                startedInHeader = searchHeader != null && ev.getY() <= searchHeader.getBottom();
+                isPulling = false;
+                hapticFired = false;
+                currentDamped = 0f;
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                if (!canPullDown()) {
+                    downRawX = ev.getRawX();
+                    downRawY = ev.getRawY();
+                } else {
+                    float dx = ev.getRawX() - downRawX;
+                    float dy = ev.getRawY() - downRawY;
+                    if (dy > touchSlop && dy > Math.abs(dx) * 1.25f) {
+                        startPull(ev);
+                        return true;
+                    }
+                }
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                if (isPulling) {
+                    finishPull(false);
+                    return true;
+                }
+            }
+            return super.onInterceptTouchEvent(ev);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (!isSearchActive) return false;
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                downRawX = ev.getRawX();
+                downRawY = ev.getRawY();
+                startedInHeader = searchHeader != null && ev.getY() <= searchHeader.getBottom();
+                isPulling = false;
+                hapticFired = false;
+                currentDamped = 0f;
+                return true;
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                if (!isPulling && canPullDown()) {
+                    float dx = ev.getRawX() - downRawX;
+                    float dy = ev.getRawY() - downRawY;
+                    if (dy > touchSlop && dy > Math.abs(dx) * 1.25f) {
+                        startPull(ev);
+                    }
+                }
+                if (isPulling) {
+                    currentDamped = computeDampedPull(ev.getRawY() - pullStartRawY, maxPullPx);
+                    float progress = Math.max(0f, Math.min(1f, currentDamped / triggerPullPx));
+                    applyPullProgress(currentDamped, progress);
+                    boolean ready = currentDamped >= triggerPullPx;
+                    if (ready && !hapticFired) {
+                        hapticFired = true;
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                    } else if (!ready) {
+                        hapticFired = false;
+                    }
+                    return true;
+                }
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                if (isPulling) {
+                    boolean triggerClose = (action == MotionEvent.ACTION_UP) && (currentDamped >= triggerPullPx);
+                    finishPull(triggerClose);
+                    return true;
+                }
+            }
+            return super.onTouchEvent(ev);
+        }
+
+        private void startPull(MotionEvent ev) {
+            isPulling = true;
+            float existingY = Math.max(0f, getTranslationY());
+            float existingRaw = existingY > 0f && existingY < maxPullPx * 0.98f
+                    ? (float) (-maxPullPx * 1.35f * Math.log(1f - existingY / maxPullPx))
+                    : 0f;
+            pullStartRawY = ev.getRawY() - existingRaw;
+            currentDamped = existingY;
+            hapticFired = existingY >= triggerPullPx;
+            hideSearchKeyboard();
+            searchAnimGeneration++;
+            cancelSearchAnimations();
+            if (normalHeader != null && normalHeader.getVisibility() != View.VISIBLE) {
+                normalHeader.setVisibility(View.VISIBLE);
+                normalHeader.setAlpha(0f);
+            }
+            if (tabPager != null && tabPager.getVisibility() != View.VISIBLE) {
+                tabPager.setVisibility(View.VISIBLE);
+                tabPager.setAlpha(0f);
+                tabPager.setTranslationY(0f);
+            }
+            if (existingY > 0f) {
+                applyPullProgress(existingY, Math.min(1f, existingY / triggerPullPx));
+            }
+            if (getParent() != null) {
+                getParent().requestDisallowInterceptTouchEvent(true);
+            }
+        }
+
+        private void applyPullProgress(float damped, float progress) {
+            setTranslationY(damped);
+            setAlpha(1f - 0.65f * progress);
+            float scale = 1f - 0.03f * progress;
+            setScaleX(scale);
+            setScaleY(scale);
+            if (normalHeader != null) {
+                normalHeader.setAlpha(progress);
+            }
+            if (tabPager != null) {
+                tabPager.setAlpha(progress);
+                tabPager.setTranslationY(damped * 0.45f);
+            }
+        }
+
+        private void finishPull(boolean closeAfterSnap) {
+            isPulling = false;
+            float releasedDamped = currentDamped;
+            currentDamped = 0f;
+            final int gen = ++searchAnimGeneration;
+            DecelerateInterpolator interp = new DecelerateInterpolator();
+            if (closeAfterSnap) {
+                isSearchActive = false;
+                hideSearchKeyboard();
+                if (searchInput != null) {
+                    searchInput.clearFocus();
+                }
+                animate()
+                        .alpha(0f)
+                        .translationY(releasedDamped + dp(24))
+                        .scaleX(0.95f)
+                        .scaleY(0.95f)
+                        .setDuration(160)
+                        .setInterpolator(interp)
+                        .withEndAction(() -> {
+                            if (gen != searchAnimGeneration) return;
+                            resetSearchOverlayHidden();
+                        })
+                        .start();
+                if (normalHeader != null) {
+                    normalHeader.animate().alpha(1f).setDuration(160).setInterpolator(interp).start();
+                }
+                if (tabPager != null) {
+                    tabPager.animate().alpha(1f).translationY(0f).setDuration(180).setInterpolator(interp).start();
+                }
+            } else {
+                animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(180)
+                        .setInterpolator(interp)
+                        .start();
+                if (normalHeader != null) {
+                    normalHeader.animate().alpha(0f).setDuration(180).setInterpolator(interp).start();
+                }
+                if (tabPager != null) {
+                    tabPager.animate()
+                            .alpha(0f)
+                            .translationY(0f)
+                            .setDuration(180)
+                            .setInterpolator(interp)
+                            .withEndAction(() -> {
+                                if (gen != searchAnimGeneration || !isSearchActive) return;
+                                resetUnderlyingHidden();
+                            })
+                            .start();
+                }
+            }
+        }
     }
 
     private static final class SectionData {

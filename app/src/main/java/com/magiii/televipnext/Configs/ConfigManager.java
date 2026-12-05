@@ -11,7 +11,13 @@ import com.magiii.televipnext.features.ui.DisableProfileSwipeBack;
 import com.magiii.televipnext.features.ui.EnableNewsFeed;
 import com.magiii.televipnext.features.stories.DisableStories;
 import com.magiii.televipnext.features.connections.DownloadSpeed;
+import com.magiii.televipnext.features.connections.ProxyScraper;
+import com.magiii.televipnext.features.connections.ProxyScraperConfig;
 import com.magiii.televipnext.features.connections.UploadSpeed;
+import com.magiii.televipnext.features.filters.MessageFilterConfig;
+import com.magiii.televipnext.features.filters.MessageFilterHooks;
+import com.magiii.televipnext.features.translator.TranslatorConfig;
+import com.magiii.televipnext.features.translator.TranslatorHooks;
 import com.magiii.televipnext.features.media.EnableSavingStories;
 import com.magiii.televipnext.features.other.CopyAttributionConfig;
 import com.magiii.televipnext.features.other.FixTLError;
@@ -22,11 +28,14 @@ import com.magiii.televipnext.features.ui.HidePinnedMessages;
 import com.magiii.televipnext.features.ui.HideProxySponsor;
 import com.magiii.televipnext.features.ui.HideSponsoredAds;
 import com.magiii.televipnext.features.ui.HideBottomBarTabs;
+import com.magiii.televipnext.features.other.DisableAppLogging;
 import com.magiii.televipnext.features.ui.HideNewChatButton;
 import com.magiii.televipnext.features.other.HideUpdateApp;
 import com.magiii.televipnext.features.other.LocalFolderOrder;
+import com.magiii.televipnext.features.other.LocalPinnedChats;
 import com.magiii.televipnext.features.ui.HijriDate;
 import com.magiii.televipnext.features.ui.LiquidGlass;
+import com.magiii.televipnext.features.ui.MutualContactBadge;
 import com.magiii.televipnext.features.media.PreventMedia;
 import com.magiii.televipnext.features.other.RemovesContentSaving;
 import com.magiii.televipnext.features.messages.SaveEditsHistory;
@@ -41,7 +50,7 @@ import com.magiii.televipnext.features.messages.ShowDeletedMessages;
 import com.magiii.televipnext.features.otherFeatures.AlwaysSaveMedia;
 import com.magiii.televipnext.features.otherFeatures.CopyNameHook;
 import com.magiii.televipnext.features.otherFeatures.EditOnlineTextView;
-import com.magiii.televipnext.features.otherFeatures.FeatureInitializer;
+import com.magiii.televipnext.features.otherFeatures.ChatHook;
 import com.magiii.televipnext.features.otherFeatures.ShowProfileIdDc;
 import com.magiii.televipnext.language.Keys;
 import com.magiii.televipnext.logging.Logger;
@@ -89,11 +98,14 @@ public class ConfigManager {
     public static ConfigItem showMessageId;
     public static ConfigItem showForwardedDate;
     public static ConfigItem saveEditsHistory;
+    public static ConfigItem messageFilters;
+    public static ConfigItem translatorProvider;
 
     // Connections
     public static ConfigItem connections;
     public static ConfigItem downloadSpeed;
     public static ConfigItem uploadSpeed;
+    public static ConfigItem proxyScraper;
 
     // Media
     public static ConfigItem media;
@@ -113,6 +125,7 @@ public class ConfigManager {
     public static ConfigItem hideProxySponsor;
     public static ConfigItem hideSponsoredAds;
     public static ConfigItem showUserID;
+    public static ConfigItem showMutualContactBadge;
     public static ConfigItem customCalendar;
     public static ConfigItem showTimeSeconds;
     public static ConfigItem alwaysShowProxy;
@@ -126,6 +139,7 @@ public class ConfigManager {
     public static ConfigItem premiumSettings;
     public static ConfigItem localPremiumStatus;
     public static ConfigItem customDefaultFolder;
+    public static ConfigItem unlimitedPinnedChats;
 
     // Other Features
     public static ConfigItem otherFeatures;
@@ -134,6 +148,7 @@ public class ConfigManager {
     public static ConfigItem disableNumberRounding;
     public static ConfigItem hideUpdateApp;
     public static ConfigItem fixTLError;
+    public static ConfigItem disableAppLogging;
 
     // Button
     public static ConfigItem btnChannel;
@@ -268,6 +283,12 @@ public class ConfigManager {
         saveEditsHistory = bindNative(new ConfigItem(ConfigItem.SWITCH, Keys.SaveEditsHistory, ConfigPreferences.getBoolean(Keys.SaveEditsHistory), SaveEditsHistory::init));
         items.add(saveEditsHistory);
 
+        messageFilters = bindNative(new ConfigItem(ConfigItem.TEXT, Keys.MessageFilters, MessageFilterConfig.isEnabled(), MessageFilterHooks::init));
+        items.add(messageFilters);
+
+        translatorProvider = bindNative(new ConfigItem(ConfigItem.TEXT, Keys.TranslatorProvider, TranslatorConfig.isEnabled(), TranslatorHooks::init));
+        items.add(translatorProvider);
+
         items.add(shadows);
 
         // Connections
@@ -285,6 +306,16 @@ public class ConfigManager {
 
         uploadSpeed = bindNative(new ConfigItem(ConfigItem.SWITCH, Keys.UploadSpeed, ConfigPreferences.getBoolean(Keys.UploadSpeed), UploadSpeed::init));
         items.add(uploadSpeed);
+
+        if (!ConfigPreferences.contains(Keys.ProxyScraper)) {
+            ConfigPreferences.putBoolean(Keys.ProxyScraper, true);
+        }
+        proxyScraper = new ConfigItem(
+                ConfigItem.TEXT,
+                Keys.ProxyScraper,
+                ProxyScraperConfig.isEnabled(),
+                ProxyScraper::init);
+        items.add(proxyScraper);
 
         items.add(shadows);
 
@@ -346,6 +377,9 @@ public class ConfigManager {
         showUserID = bindNative(new ConfigItem(ConfigItem.SWITCH, Keys.ShowUserID, ConfigPreferences.getBoolean(Keys.ShowUserID), ShowProfileIdDc::init));
         items.add(showUserID);
 
+        showMutualContactBadge = new ConfigItem(ConfigItem.SWITCH, Keys.ShowMutualContactBadge, ConfigPreferences.getBoolean(Keys.ShowMutualContactBadge), MutualContactBadge::init);
+        items.add(showMutualContactBadge);
+
         showTimeSeconds = bindNative(new ConfigItem(ConfigItem.SWITCH, Keys.ShowTimeSeconds, ConfigPreferences.getBoolean(Keys.ShowTimeSeconds), MessageTimeModifier::init));
         items.add(showTimeSeconds);
 
@@ -401,6 +435,10 @@ public class ConfigManager {
                 ConfigPreferences.getBoolean(Keys.CustomDefaultFolder), LocalFolderOrder::init));
         items.add(customDefaultFolder);
 
+        unlimitedPinnedChats = bindNative(new ConfigItem(ConfigItem.SWITCH, Keys.UnlimitedPinnedChats,
+                ConfigPreferences.getBoolean(Keys.UnlimitedPinnedChats), LocalPinnedChats::init));
+        items.add(unlimitedPinnedChats);
+
         items.add(shadows);
 
         // Other Features
@@ -416,8 +454,10 @@ public class ConfigManager {
 
         hideUpdateApp = bindNative(new ConfigItem(ConfigItem.SWITCH, Keys.HideUpdateApp, true, ConfigPreferences.getBoolean(Keys.HideUpdateApp), HideUpdateApp::init));
         fixTLError = bindNative(new ConfigItem(ConfigItem.SWITCH, Keys.FixTLError, ConfigPreferences.getBoolean(Keys.FixTLError), FixTLError::init));
+        disableAppLogging = new ConfigItem(ConfigItem.SWITCH, Keys.DisableAppLogging, true, ConfigPreferences.getBoolean(Keys.DisableAppLogging), DisableAppLogging::init);
         items.add(hideUpdateApp);
         items.add(fixTLError);
+        items.add(disableAppLogging);
 
         items.add(shadows);
 
@@ -503,7 +543,7 @@ public class ConfigManager {
             if (!ClientManager.is(ClientManager.Client.Telegraph)
                     && !ClientManager.is(ClientManager.Client.Nekogram)
                     && !ClientManager.is(ClientManager.Client.Cherrygram)) {
-                FeatureInitializer.init();
+                ChatHook.init();
                 CopyNameHook.init();
                 EditOnlineTextView.init();
             }
@@ -544,8 +584,14 @@ public class ConfigManager {
             if (alwaysShowProxy != null && !alwaysShowProxy.isNativeBuiltIn()) {
                 AlwaysShowProxy.init();
             }
+            if (proxyScraper != null && !proxyScraper.isNativeBuiltIn()) {
+                ProxyScraper.init();
+            }
             if (alwaysShowDownloads != null && !alwaysShowDownloads.isNativeBuiltIn()) {
                 AlwaysShowDownloads.init();
+            }
+            if (unlimitedPinnedChats != null && !unlimitedPinnedChats.isNativeBuiltIn()) {
+                LocalPinnedChats.init();
             }
             // Register HidePhone hooks unconditionally (no-op in MODE_OFF) so Experimental mode toggles work without restart.
             if (hidePhone != null && !hidePhoneInited) {
@@ -573,6 +619,12 @@ public class ConfigManager {
             if (showDeletedMessages != null && !showDeletedMessages.isNativeBuiltIn()
                     && !showDeletedMessages.isAllSwitchChildrenNative()) {
                 ShowDeletedMessages.initMenuHooks();
+            }
+            if (messageFilters != null && !messageFilters.isNativeBuiltIn()) {
+                MessageFilterHooks.init();
+            }
+            if (translatorProvider != null && !translatorProvider.isNativeBuiltIn()) {
+                TranslatorHooks.init();
             }
             if (MediaFileSizeConfig.isEnabled()) {
                 ShowMediaFileSize.init();
@@ -613,6 +665,9 @@ public class ConfigManager {
             }
             if (hidePhone != null && hidePhone.hasNativeEquivalent()) {
                 HidePhone.refreshAll();
+            }
+            if (messageFilters != null && messageFilters.hasNativeEquivalent()) {
+                MessageFilterHooks.refreshVisibleViews();
             }
         } catch (Throwable e) {
             Logger.e(e);
