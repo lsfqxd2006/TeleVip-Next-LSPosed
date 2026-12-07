@@ -63,6 +63,9 @@ public final class UiDesign {
     public static final int ICON_EXPERIMENTAL = 14;
     public static final int ICON_PREMIUM = 15;
     public static final int ICON_DEVICES = 16;
+    public static final int ICON_BUG = 17;
+    public static final int ICON_VAULT = 18;
+    public static final int ICON_BACKUP = 19;
 
     private UiDesign() {}
 
@@ -2286,6 +2289,75 @@ public final class UiDesign {
                             c.drawRoundRect(phone, 2.2f, 2.2f, stroke);
                             c.drawLine(10.5f, 6.2f, 13.5f, 6.2f, stroke);
                             c.drawLine(10.2f, 17.8f, 13.8f, 17.8f, stroke);
+                            break;
+                        }
+                        case ICON_BUG: {
+                            // Crisp minimalist bug icon matching Telegram stroke weight
+                            stroke.setStrokeWidth(1.85f);
+                            // Head cap
+                            RectF head = new RectF(9.0f, 5.2f, 15.0f, 10.6f);
+                            c.drawArc(head, 180f, 180f, false, stroke);
+                            // Antennae
+                            c.drawLine(10.2f, 5.6f, 8.6f, 3.6f, stroke);
+                            c.drawLine(13.8f, 5.6f, 15.4f, 3.6f, stroke);
+                            // Rounded body shell
+                            RectF body = new RectF(7.4f, 8.2f, 16.6f, 19.6f);
+                            c.drawRoundRect(body, 4.6f, 4.6f, stroke);
+                            // Center wing seam
+                            c.drawLine(12.0f, 9.0f, 12.0f, 19.2f, stroke);
+                            // 6 side legs
+                            c.drawLine(7.4f, 10.8f, 4.8f, 9.6f, stroke);
+                            c.drawLine(7.4f, 14.0f, 4.4f, 14.0f, stroke);
+                            c.drawLine(7.6f, 17.2f, 5.0f, 18.6f, stroke);
+                            c.drawLine(16.6f, 10.8f, 19.2f, 9.6f, stroke);
+                            c.drawLine(16.6f, 14.0f, 19.6f, 14.0f, stroke);
+                            c.drawLine(16.4f, 17.2f, 19.0f, 18.6f, stroke);
+                            break;
+                        }
+                        case ICON_VAULT: {
+                            // Minimalist safe / vault box with center combination dial
+                            stroke.setStrokeWidth(1.9f);
+                            RectF box = new RectF(4.4f, 4.8f, 19.6f, 19.2f);
+                            c.drawRoundRect(box, 3.0f, 3.0f, stroke);
+                            // Bottom feet
+                            c.drawLine(7.2f, 19.2f, 7.2f, 20.6f, stroke);
+                            c.drawLine(16.8f, 19.2f, 16.8f, 20.6f, stroke);
+                            // Combination dial ring + hub + 4 spokes
+                            c.drawCircle(12.2f, 12.0f, 3.4f, stroke);
+                            c.drawCircle(12.2f, 12.0f, 1.1f, fill);
+                            c.drawLine(12.2f, 7.5f, 12.2f, 8.6f, stroke);
+                            c.drawLine(12.2f, 15.4f, 12.2f, 16.5f, stroke);
+                            c.drawLine(7.7f, 12.0f, 8.8f, 12.0f, stroke);
+                            c.drawLine(15.6f, 12.0f, 16.7f, 12.0f, stroke);
+                            break;
+                        }
+                        case ICON_BACKUP: {
+                            // Bidirectional transfer arrows over a clean rounded tray (Export / Import)
+                            stroke.setStrokeWidth(1.9f);
+                            Path tray = new Path();
+                            tray.moveTo(4.6f, 15.2f);
+                            tray.lineTo(4.6f, 17.6f);
+                            tray.quadTo(4.6f, 19.4f, 6.4f, 19.4f);
+                            tray.lineTo(17.6f, 19.4f);
+                            tray.quadTo(19.4f, 19.4f, 19.4f, 17.6f);
+                            tray.lineTo(19.4f, 15.2f);
+                            c.drawPath(tray, stroke);
+
+                            // Left up arrow (export)
+                            c.drawLine(9.0f, 14.4f, 9.0f, 5.2f, stroke);
+                            Path upHead = new Path();
+                            upHead.moveTo(6.4f, 7.8f);
+                            upHead.lineTo(9.0f, 5.2f);
+                            upHead.lineTo(11.6f, 7.8f);
+                            c.drawPath(upHead, stroke);
+
+                            // Right down arrow (import)
+                            c.drawLine(15.0f, 5.2f, 15.0f, 14.4f, stroke);
+                            Path downHead = new Path();
+                            downHead.moveTo(12.4f, 11.8f);
+                            downHead.lineTo(15.0f, 14.4f);
+                            downHead.lineTo(17.6f, 11.8f);
+                            c.drawPath(downHead, stroke);
                             break;
                         }
                         case ICON_RESTART:

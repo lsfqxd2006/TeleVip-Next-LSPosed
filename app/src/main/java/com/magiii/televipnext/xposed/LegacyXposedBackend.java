@@ -6,6 +6,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicLong;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -15,7 +16,8 @@ import de.robv.android.xposed.XposedBridge;
  */
 public final class LegacyXposedBackend implements XposedCompat.Backend {
 
-    private static final String EXTRA_PARAM_KEY = "__televip_compat_param";
+    private static final String EXTRA_PARAM_KEY_PREFIX = "__televip_compat_param_";
+    private static final AtomicLong NEXT_HOOK_ID = new AtomicLong(0L);
 
     @Override
     public void hookMethod(Method method, BaseMethodHook callback) {
@@ -41,6 +43,7 @@ public final class LegacyXposedBackend implements XposedCompat.Backend {
     }
 
     private void hookMember(Member member, BaseMethodHook callback) {
+        final String extraKey = EXTRA_PARAM_KEY_PREFIX + NEXT_HOOK_ID.incrementAndGet();
         XposedBridge.hookMethod(member, new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam legacyParam) {
@@ -49,7 +52,7 @@ public final class LegacyXposedBackend implements XposedCompat.Backend {
                         legacyParam.thisObject,
                         legacyParam.args
                 );
-                legacyParam.setObjectExtra(EXTRA_PARAM_KEY, compatParam);
+                legacyParam.setObjectExtra(extraKey, compatParam);
 
                 callback.invokeBefore(compatParam);
                 if (compatParam.isReturnEarly()) {
@@ -63,7 +66,7 @@ public final class LegacyXposedBackend implements XposedCompat.Backend {
 
             @Override
             protected void afterHookedMethod(MethodHookParam legacyParam) {
-                Object saved = legacyParam.getObjectExtra(EXTRA_PARAM_KEY);
+                Object saved = legacyParam.getObjectExtra(extraKey);
                 BaseMethodHook.MethodHookParam compatParam = saved instanceof BaseMethodHook.MethodHookParam
                         ? (BaseMethodHook.MethodHookParam) saved
                         : new BaseMethodHook.MethodHookParam(legacyParam.method, legacyParam.thisObject, legacyParam.args);
@@ -99,5 +102,36 @@ public final class LegacyXposedBackend implements XposedCompat.Backend {
         if (tr != null) {
             XposedBridge.log(tr);
         }
+    }
+
+    @Override
+    public String getFrameworkSummary() {
+        String tag = "";
+        try {
+            Field tagField = XposedBridge.class.getDeclaredField("TAG");
+            tagField.setAccessible(true);
+            Object v = tagField.get(null);
+            if (v instanceof String) tag = (String) v;
+        } catch (Throwable ignored) {}
+
+        String loaderDesc = "";
+        boolean hasLspatch = false;
+        try {
+            ClassLoader cl = XposedBridge.class.getClassLoader();
+            if (cl != null) {
+                loaderDesc = cl.toString();
+                try {
+                    cl.loadClass("org.lsposed.lspatch.loader.LSPApplication");
+                    hasLspatch = true;
+                } catch (Throwable ignored) {}
+            }
+        } catch (Throwable ignored) {}
+
+        int apiVer = 0;
+        try {
+            apiVer = XposedBridge.getXposedVersion();
+        } catch (Throwable ignored) {}
+
+        return XposedCompat.formatLegacyFrameworkSummary(tag, loaderDesc, hasLspatch, apiVer);
     }
 }

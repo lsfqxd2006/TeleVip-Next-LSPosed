@@ -22,6 +22,7 @@ public final class NativeFeatureRegistry {
     private static final String MOMO_CONFIG = "moe.hx030.momogram.MomoConfig";
     private static final String INU_CONFIG = "desu.inugram.InuConfig";
     private static final String ENTINY_SETTINGS_ROOT = "desu.inugram.ui.settings.InuSettingsActivity";
+    private static final String ACCOUNT_INSTANCE = "org.telegram.messenger.AccountInstance";
 
     private static final Map<ClientManager.Client, Map<String, NativeFeatureTarget>> REGISTRY =
             new EnumMap<>(ClientManager.Client.class);
@@ -38,8 +39,9 @@ public final class NativeFeatureRegistry {
         registerIMeFamily();
         registerMercurygram();
         registerEntinyGram();
+        registerPlusMessenger();
         // Official Telegram, Nicegram (legacy HidePhoneNumber toggle does not affect Telegram 13.x SettingsActivity#setInfo),
-        // and unlisted forks have 0 native entries.
+        // Turrit, XPlus, and unlisted forks have 0 native entries.
         for (Map.Entry<ClientManager.Client, Map<String, NativeFeatureTarget>> entry : REGISTRY.entrySet()) {
             entry.setValue(Collections.unmodifiableMap(entry.getValue()));
         }
@@ -89,6 +91,7 @@ public final class NativeFeatureRegistry {
     private static void registerCherrygram() {
         final ClientManager.Client c = ClientManager.Client.Cherrygram;
         final String general = "uz.unnarsx.cherrygram.preferences.GeneralPreferencesEntry";
+        final String chats = "uz.unnarsx.cherrygram.preferences.ChatsPreferencesEntry";
         final String msgProf = "uz.unnarsx.cherrygram.preferences.MessagesAndProfilesPreferencesEntry";
         final String mainTabs = "uz.unnarsx.cherrygram.preferences.tabs.MainTabsPreferencesEntry";
 
@@ -138,6 +141,7 @@ public final class NativeFeatureRegistry {
                 .nativeScroll(NativeScrollMode.CHERRYGRAM_SLUG, "showIdDc")
                 .texts("Show ID and DC in profile")
                 .hint("Cherrygram > Messages & Profiles")
+                .nativeConfig(NativeConfigBinding.cherrygramDelegate(NativeMappingKeys.CG_SHOW_ID_DC))
                 .build());
 
         put(c, Keys.ShowTimeSeconds, NativeFeatureTarget.fragment(msgProf)
@@ -145,6 +149,13 @@ public final class NativeFeatureRegistry {
                 .texts("Format time with seconds")
                 .hint("Cherrygram > Messages & Profiles")
                 .nativeConfig(NativeConfigBinding.cherrygramDelegate(NativeMappingKeys.CG_SHOW_SECONDS))
+                .build());
+
+        put(c, Keys.DisableNextChannel, NativeFeatureTarget.fragment(chats)
+                .nativeScroll(NativeScrollMode.CHERRYGRAM_SLUG, "swipeToNext")
+                .texts("Disable transition to the next channel", "Disable swipe to next")
+                .hint("Cherrygram > Chats")
+                .nativeConfig(NativeConfigBinding.cherrygramDelegate(NativeMappingKeys.CG_DISABLE_SWIPE_TO_NEXT))
                 .build());
     }
 
@@ -154,6 +165,7 @@ public final class NativeFeatureRegistry {
     private static void registerExteraGram() {
         final ClientManager.Client c = ClientManager.Client.ExteraGram;
         final String general = "com.exteragram.messenger.preferences.GeneralPreferencesActivity";
+        final String chats = "com.exteragram.messenger.preferences.chats.ChatsPreferencesActivity";
         final String appearance = "com.exteragram.messenger.preferences.appearance.AppearancePreferencesActivity";
 
         put(c, Keys.HidePhone, extera("hidePhoneNumber", general,
@@ -181,7 +193,8 @@ public final class NativeFeatureRegistry {
                 exteraBool("getHideFloatingButton", "setHideFloatingButton")));
 
         put(c, Keys.ShowUserID, extera("showIdAndDc", general,
-                "ShowIdAndDc", "Show ID and DC", "exteraGram > General"));
+                "ShowIdAndDc", "Show ID and DC", "exteraGram > General",
+                NativeConfigBinding.staticIntDisable(EXTERA_CONFIG, "getShowIdAndDc", "setShowIdAndDc", 0)));
 
         put(c, Keys.ShowTimeSeconds, extera("formatTimeWithSeconds", general,
                 "FormatTimeWithSeconds", "Format Time with Seconds", "exteraGram > General",
@@ -190,6 +203,10 @@ public final class NativeFeatureRegistry {
         put(c, Keys.DisableNumberRounding, extera("disableNumberRounding", general,
                 "DisableNumberRounding", "Disable Number Rounding", "exteraGram > General",
                 exteraBool("getDisableNumberRounding", "setDisableNumberRounding")));
+
+        put(c, Keys.DisableNextChannel, extera("quickTransitions", chats,
+                "QuickTransitions", "Quick Swipe Transition", "exteraGram > Chats",
+                exteraBool("getQuickTransitionForChannels", "setQuickTransitionForChannels").inverted()));
     }
 
     private static NativeConfigBinding exteraBool(String getter, String setter) {
@@ -322,6 +339,9 @@ public final class NativeFeatureRegistry {
         put(c, Keys.HideProxySponsor, nagramNeko(experimental, "HideProxySponsorChannel",
                 "Hide proxy sponsor channel", "Nagram > Experimental"));
 
+        put(c, Keys.ShowUserID, nagramNeko(general, "ShowIdAndDc",
+                "Show ID / DC in Profile", "Nagram > General"));
+
         put(c, Keys.ShowTimeSeconds, nagramNeko(chat, "showSeconds",
                 "Show timestamp in seconds", "Nagram > Chats"));
 
@@ -330,6 +350,9 @@ public final class NativeFeatureRegistry {
 
         put(c, Keys.AlwaysShowDownloads, nagramNa(general, "AlwaysShowDownloadIcon",
                 "Always Show Download Icon", "Nagram > General"));
+
+        put(c, Keys.DisableNextChannel, nagramNeko(chat, "disableSwipeToNextChannel",
+                "Disable swipe to next channel", "Nagram > Chats"));
     }
 
     // =========================================================================
@@ -396,16 +419,10 @@ public final class NativeFeatureRegistry {
 
         putAll(c, nagramNa(ayuSpy, "EnableSaveDeletedMessages",
                 "Save Deleted Messages", "Nagram X Fork > AyuSpy"),
+                Keys.ShowDeletedMessages,
                 Keys.ShowDeletedPrivate,
                 Keys.ShowDeletedGroups,
                 Keys.ShowDeletedChannels);
-
-        put(c, Keys.ClearDeletedMessages, NativeFeatureTarget.fragment(ayuSpy)
-                .nativeScroll(NativeScrollMode.NEKO_SCROLL_TO_ROW, "ClearSavedDataRow")
-                .resKeys("ClearSavedMessageData")
-                .texts("Clear", "Clear Saved Message Data")
-                .hint("Nagram X Fork > AyuSpy")
-                .build());
 
         put(c, Keys.SaveEditsHistory, nagramNa(ayuSpy, "EnableSaveEditsHistory",
                 "Save Edits History", "Nagram X Fork > AyuSpy"));
@@ -460,6 +477,9 @@ public final class NativeFeatureRegistry {
 
         put(c, Keys.LocalPremiumStatus, nagramNeko(ayuMoments, "localPremium",
                 "Local Premium", "Nagram X Fork > AyuMoments"));
+
+        put(c, Keys.DisableNextChannel, nagramNeko(chat, "disableSwipeToNextChannel",
+                "Disable Swipe to Next Channel", "Nagram X Fork > Chats"));
     }
 
     // =========================================================================
@@ -467,8 +487,19 @@ public final class NativeFeatureRegistry {
     // =========================================================================
     private static void registerNekogram() {
         final ClientManager.Client c = ClientManager.Client.Nekogram;
+        final String general = "tw.nekomimi.nekogram.settings.NekoGeneralSettingsActivity";
         final String appearance = "tw.nekomimi.nekogram.settings.NekoAppearanceSettingsActivity";
+        final String chat = "tw.nekomimi.nekogram.settings.NekoChatSettingsActivity";
         final String experimental = "tw.nekomimi.nekogram.settings.NekoExperimentalSettingsActivity";
+
+        put(c, Keys.ShowUserID, NativeFeatureTarget.fragment(general)
+                .nativeScroll(NativeScrollMode.NEKOGRAM_SCROLL_TO_ROW, "idType")
+                .resKeys("IdType")
+                .texts("ID Type", "Show ID and DC")
+                .hint("Nekogram > General")
+                .nativeConfig(NativeConfigBinding.sharedPrefsIntDisable("nekoconfig", "idType", 1, 0)
+                        .withStaticCache(NativeMappingKeys.NEKO_ID_TYPE))
+                .build());
 
         put(c, Keys.ShowTimeSeconds, NativeFeatureTarget.fragment(appearance)
                 .nativeScroll(NativeScrollMode.NEKOGRAM_SCROLL_TO_ROW, "formatTimeWithSeconds")
@@ -511,6 +542,15 @@ public final class NativeFeatureRegistry {
                 .hint("Nekogram > Experimental")
                 .nativeConfig(NativeConfigBinding.sharedPrefsBool("nekoconfig", "ignoreContentRestriction", false)
                         .withStaticCache(NativeMappingKeys.NEKO_IGNORE_CONTENT_RESTRICTION))
+                .build());
+
+        put(c, Keys.DisableNextChannel, NativeFeatureTarget.fragment(chat)
+                .nativeScroll(NativeScrollMode.NEKOGRAM_SCROLL_TO_ROW, "disableJumpToNext")
+                .resKeys("DisableJumpToNextChannel")
+                .texts("Disable \"Jump to Next Channel\"", "Disable Jump to Next Channel")
+                .hint("Nekogram > Chats")
+                .nativeConfig(NativeConfigBinding.sharedPrefsBool("nekoconfig", "disableJumpToNextChannel", false)
+                        .withStaticCache(NativeMappingKeys.NEKO_DISABLE_JUMP_TO_NEXT_CHANNEL))
                 .build());
     }
 
@@ -555,6 +595,9 @@ public final class NativeFeatureRegistry {
         put(c, Keys.HideTyping, momoItem(chat, "disableChatAction", "disableChatActionRow",
                 "Don't send my input status", "Momogram > Chats", "DisableChatAction"));
 
+        put(c, Keys.DisableNextChannel, momoItem(chat, "disableSwipeToNextChannel", "disableSwipeToNextRow",
+                "Disable swipe to next channel", "Momogram > Chats", "disableSwipeToNextChannel"));
+
         put(c, Keys.HideStoryView, momoItem(chat, "disableSendReadStories", "disableSendReadStoriesRow",
                 "Disable Send Read Stories", "Momogram > Chats", "DisableSendReadStories"));
 
@@ -567,6 +610,9 @@ public final class NativeFeatureRegistry {
 
         put(c, Keys.HideNewChatButton, momoItem(appearance, "hideFAB", "hideFABRow",
                 "Hide floating buttons in chat list", "Momogram > Appearance", "hideFAB"));
+
+        put(c, Keys.ShowUserID, momoItem(appearance, "showIdAndDc", "showIdAndDcRow",
+                "Show ID / DC in profile", "Momogram > Appearance", "ShowIdAndDc"));
 
         put(c, Keys.ShowTimeSeconds, momoItem(appearance, "showSeconds", "showSeconds",
                 "Show timestamp in seconds", "Momogram > Appearance", "showSeconds"));
@@ -630,6 +676,12 @@ public final class NativeFeatureRegistry {
         map.put(Keys.HideUpdateApp, NativeFeatureTarget.fragment(forkSettings)
                 .texts("Update Check Interval")
                 .hint("Forkgram > Fork Settings")
+                .build());
+
+        map.put(Keys.DisableNextChannel, NativeFeatureTarget.fragment(forkSettings)
+                .texts("Disable slide to next channel")
+                .hint("Forkgram > Fork Settings")
+                .nativeConfig(NativeConfigBinding.sharedPrefsBool("mainconfig", "disableSlideToNextChannel", false))
                 .build());
 
         registerShared(map, ClientManager.Client.forkgram);
@@ -703,6 +755,11 @@ public final class NativeFeatureRegistry {
                 new String[]{"showShortMemberRow"}, new String[]{"Rounding members count"},
                 "Telegraph > Chats", "show_short_member", false,
                 NativeMappingKeys.TG_SHOW_SHORT_MEMBER, true));
+
+        put(c, Keys.DisableNextChannel, telegraphBool(chat,
+                new String[]{"jumpToNextChannelRow"}, new String[]{"Jump to next channel"},
+                "Telegraph > Chats", "chat_jump_next_channel", true,
+                NativeMappingKeys.TG_JUMP_NEXT_CHANNEL, true));
     }
 
     // =========================================================================
@@ -710,9 +767,18 @@ public final class NativeFeatureRegistry {
     // =========================================================================
     private static void registerIMeFamily() {
         final String messages = "com.iMe.fork.ui.fragment.MessagesSettingsFragment";
+        final String profile = "com.iMe.fork.ui.fragment.ProfileSettingsFragment";
         final String mainTabs = "com.iMe.fork.ui.fragment.MainTabsButtonsSettingsFragment";
         final String threeDots = "com.iMe.fork.ui.fragment.ThreeDotsMenuSettingsFragment";
         Map<String, NativeFeatureTarget> map = new HashMap<>();
+
+        map.put(Keys.ShowUserID, NativeFeatureTarget.fragment(profile)
+                .resKeys("settings_tools_chat_profile_id_telegram")
+                .texts("ID type")
+                .hint("iMe > Tools > Profile")
+                .nativeConfig(NativeConfigBinding.imeAccountEnumDisable(
+                        ACCOUNT_INSTANCE, "getProfileSettings", "getProfileManager", "DISABLED"))
+                .build());
 
         map.put(Keys.ShowTimeSeconds, NativeFeatureTarget.fragment(messages)
                 .resKeys("settings_show_seconds")
@@ -773,6 +839,7 @@ public final class NativeFeatureRegistry {
                 .hint("Mercurygram > Mercurygram Settings")
                 .build();
         putAll(c, mgSavedHistory,
+                Keys.ShowDeletedMessages,
                 Keys.ShowDeletedPrivate,
                 Keys.ShowDeletedGroups,
                 Keys.ShowDeletedChannels,
@@ -869,11 +936,10 @@ public final class NativeFeatureRegistry {
         putAll(c, entiny("save-deleted-messages", antiDel,
                 "entinyGram > Anti-Deletion",
                 inuBool("save_deleted_messages")),
+                Keys.ShowDeletedMessages,
                 Keys.ShowDeletedPrivate,
                 Keys.ShowDeletedGroups,
                 Keys.ShowDeletedChannels);
-        put(c, Keys.ClearDeletedMessages, entiny("anti-deletion", antiDel,
-                "entinyGram > Anti-Deletion", null));
         put(c, Keys.ShowForwardedDate, entiny("show-forward-time", msgDesign,
                 "entinyGram > Message Design",
                 inuBool("show_forward_time")));
@@ -920,7 +986,8 @@ public final class NativeFeatureRegistry {
                 "entinyGram > Restricted Features",
                 inuBool("hide_sponsored_messages")));
         put(c, Keys.ShowUserID, entiny("profile-id-mode",
-                "entinyGram > Profile & Accounts", null));
+                "entinyGram > Profile & Accounts",
+                NativeConfigBinding.inuIntDisable(INU_CONFIG, "profile_id_mode", 0)));
         put(c, Keys.ShowTimeSeconds, entiny("show-seconds",
                 "entinyGram > Chats & Messages",
                 inuBool("show_seconds")));
@@ -941,5 +1008,22 @@ public final class NativeFeatureRegistry {
         put(c, Keys.HideUpdateApp, entiny("auto-update-check", about,
                 "entinyGram > About",
                 inuBool("updates_enabled").inverted()));
+    }
+
+    // =========================================================================
+    // 12. Plus Messenger (org.telegram.plus)
+    // =========================================================================
+    private static void registerPlusMessenger() {
+        final ClientManager.Client c = ClientManager.Client.TelegramPlus;
+        final String plusSettings = "org.telegram.plus.PlusSettingsActivity";
+
+        put(c, Keys.ShowUserID, NativeFeatureTarget.fragment(plusSettings)
+                .rowFields("profileShowIdRow")
+                .resKeys("ShowIdInProfile")
+                .texts("Show id in profile")
+                .hint("Plus Messenger > Plus Settings")
+                .nativeConfig(NativeConfigBinding.sharedPrefsBool("plusconfig", "showIdInProfile", true)
+                        .withStaticCache(NativeMappingKeys.PLUS_SHOW_ID_IN_PROFILE))
+                .build());
     }
 }

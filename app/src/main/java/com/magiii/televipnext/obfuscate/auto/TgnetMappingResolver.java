@@ -50,28 +50,75 @@ final class TgnetMappingResolver {
         return bestSendReq.paramDescs[0];
     }
 
-    static String resolveUserPhoneField(DexScanner scanner, String userDesc) {
-        if (userDesc == null) return null;
-        String[] result = new String[1];
-        scanner.findClassByPredicate(null, (desc, fields, methods) -> {
-            if (!userDesc.equals(scanner.getSuperClass(desc)) && !userDesc.equals(desc)) return false;
+    static void resolveUserStringFields(MappingContext ctx, DexScanner scanner, String userDesc) {
+        if (userDesc == null) return;
+        // TL_user.readParams writes String fields in fixed MTProto wire order:
+        // [0]=first_name, [1]=last_name, [2]=username, [3]=phone
+        final boolean[] resolved = {false};
+        scanner.findClassByPredicate(null, userDesc, (desc, fields, methods) -> {
             for (DexScanner.MethodInfo m : methods) {
-                if (!m.isStatic && "V".equals(m.returnDesc) && m.paramDescs.length == 1 && m.getInsnsSize() > 250) {
-                    List<String> strReads = new ArrayList<>();
-                    for (DexScanner.FieldInfo rf : scanner.getReadInstanceFieldsInMethod(desc, m.name, m.paramDescs, userDesc)) {
-                        if ("Ljava/lang/String;".equals(rf.typeDesc) && !strReads.contains(rf.name)) {
-                            strReads.add(rf.name);
+                if (!m.isStatic && "V".equals(m.returnDesc) && m.paramDescs.length == 2
+                        && "Z".equals(m.paramDescs[1]) && m.getInsnsSize() > 250) {
+                    List<String> strWrites = new ArrayList<>();
+                    List<String> longWrites = new ArrayList<>();
+                    for (DexScanner.FieldInfo wf : scanner.getWrittenFieldsInMethod(desc, m.name, m.paramDescs, userDesc)) {
+                        if ("Ljava/lang/String;".equals(wf.typeDesc) && !strWrites.contains(wf.name)) {
+                            strWrites.add(wf.name);
+                        } else if ("J".equals(wf.typeDesc) && !longWrites.contains(wf.name)) {
+                            longWrites.add(wf.name);
                         }
                     }
-                    if (strReads.size() >= 4) {
-                        result[0] = strReads.get(3);
+                    if (strWrites.size() >= 4) {
+                        if (!longWrites.isEmpty()) {
+                            ctx.addField("TLRPC$User", "id", longWrites.get(0));
+                        }
+                        if (longWrites.size() >= 2) {
+                            ctx.addField("TLRPC$User", "access_hash", longWrites.get(1));
+                        }
+                        ctx.addField("TLRPC$User", "first_name", strWrites.get(0));
+                        ctx.addField("TLRPC$User", "last_name", strWrites.get(1));
+                        ctx.addField("TLRPC$User", "username", strWrites.get(2));
+                        ctx.addField("TLRPC$User", "phone", strWrites.get(3));
+                        resolved[0] = true;
                         return true;
                     }
                 }
             }
             return false;
         });
-        return result[0];
+        if (resolved[0]) return;
+
+        // Fallback: serializeToStream always reads id/access_hash and first_name..phone in wire order
+        scanner.findClassByPredicate(null, (desc, fields, methods) -> {
+            if (!userDesc.equals(scanner.getSuperClass(desc)) && !userDesc.equals(desc)) return false;
+            for (DexScanner.MethodInfo m : methods) {
+                if (!m.isStatic && "V".equals(m.returnDesc) && m.paramDescs.length == 1 && m.getInsnsSize() > 250) {
+                    List<String> strReads = new ArrayList<>();
+                    List<String> longReads = new ArrayList<>();
+                    for (DexScanner.FieldInfo rf : scanner.getReadInstanceFieldsInMethod(desc, m.name, m.paramDescs, userDesc)) {
+                        if ("Ljava/lang/String;".equals(rf.typeDesc) && !strReads.contains(rf.name)) {
+                            strReads.add(rf.name);
+                        } else if ("J".equals(rf.typeDesc) && !longReads.contains(rf.name)) {
+                            longReads.add(rf.name);
+                        }
+                    }
+                    if (strReads.size() >= 4) {
+                        if (!longReads.isEmpty()) {
+                            ctx.addField("TLRPC$User", "id", longReads.get(0));
+                        }
+                        if (longReads.size() >= 2) {
+                            ctx.addField("TLRPC$User", "access_hash", longReads.get(1));
+                        }
+                        ctx.addField("TLRPC$User", "first_name", strReads.get(0));
+                        ctx.addField("TLRPC$User", "last_name", strReads.get(1));
+                        ctx.addField("TLRPC$User", "username", strReads.get(2));
+                        ctx.addField("TLRPC$User", "phone", strReads.get(3));
+                        return true;
+                    }
+                }
+            }
+            return false;
+        });
     }
 
     static void resolveUserContactFields(MappingContext ctx, DexScanner scanner, String userDesc) {
@@ -170,8 +217,7 @@ final class TgnetMappingResolver {
                     ctx.addClass("org.telegram.tgnet.TLRPC$Peer", peerDescHolder[0]);
                 }
 
-                scanner.findClassByPredicate(null, (desc, fields, methods) -> {
-                    if (!msgDescFinal.equals(scanner.getSuperClass(desc))) return false;
+                scanner.findClassByPredicate(null, msgDescFinal, (desc, fields, methods) -> {
                     for (DexScanner.MethodInfo m : methods) {
                         if (!m.isStatic && "V".equals(m.returnDesc) && m.paramDescs.length == 2
                                 && "Z".equals(m.paramDescs[1]) && m.getInsnsSize() >= 100 && m.getInsnsSize() <= 250) {
@@ -234,6 +280,38 @@ final class TgnetMappingResolver {
                 if (ttlField != null) {
                     ctx.addField("TLRPC$Message", "ttl", ttlField);
                 }
+
+                // Resolve TLRPC$Message#media + TLRPC$MessageMedia (unique >=40-field TLObject field != TLRPC$Message)
+                for (DexScanner.FieldInfo f : scanner.getFields(bestMsgDesc)) {
+                    if (!f.isStatic && !bestMsgDesc.equals(f.typeDesc)
+                            && scanner.isSubclassOf(f.typeDesc, tlObjectDesc)
+                            && scanner.getFields(f.typeDesc).size() >= 40) {
+                        ctx.addField("TLRPC$Message", "media", f.name);
+                        ctx.addClass("org.telegram.tgnet.TLRPC$MessageMedia", f.typeDesc);
+                        break;
+                    }
+                }
+
+                // Resolve TLRPC$Message#via_bot_id (first long field written in TL_message.readParams)
+                scanner.findClassByPredicate(null, msgDescFinal, (desc, fields, methods) -> {
+                    for (DexScanner.MethodInfo m : methods) {
+                        if (!m.isStatic && "V".equals(m.returnDesc) && m.paramDescs.length == 2
+                                && "Z".equals(m.paramDescs[1]) && m.getInsnsSize() > 300) {
+                            List<String> longs = new ArrayList<>();
+                            for (DexScanner.FieldInfo wf : scanner.getWrittenFieldsInMethod(desc, m.name, m.paramDescs, msgDescFinal)) {
+                                if ("J".equals(wf.typeDesc) && !longs.contains(wf.name)) {
+                                    longs.add(wf.name);
+                                }
+                            }
+                            if (longs.size() >= 3) {
+                                ctx.addField("TLRPC$Message", "via_bot_id", longs.get(0));
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                });
+
                 resolveMessageFwdHeader(ctx, scanner, bestMsgDesc, tlObjectDesc, null, null);
             }
         }
@@ -283,8 +361,7 @@ final class TgnetMappingResolver {
 
         final String fwdDescFinal = resolvedFwdDesc;
         final String[] dateFieldHolder = new String[1];
-        scanner.findClassByPredicate(null, (sd, sfs, sms) -> {
-            if (!fwdDescFinal.equals(scanner.getSuperClass(sd))) return false;
+        scanner.findClassByPredicate(null, fwdDescFinal, (sd, sfs, sms) -> {
             for (DexScanner.MethodInfo sm : sms) {
                 if (!sm.isStatic && "V".equals(sm.returnDesc) && sm.paramDescs.length == 2
                         && "Z".equals(sm.paramDescs[1]) && sm.getInsnsSize() > 30) {
@@ -361,26 +438,53 @@ final class TgnetMappingResolver {
         ctorTargets.put(0x416cbc0c, ClassNames.TL_CHANNELS_JOIN_CHANNEL);
         ctorTargets.put(0x24b524c5, ClassNames.TL_CHANNELS_JOIN_CHANNEL);
         ctorTargets.put(0xf35aec28, ClassNames.TL_INPUT_CHANNEL);
+        ctorTargets.put(0xa5eec345, ClassNames.TL_MESSAGES_TRANSLATE_TEXT);
+        ctorTargets.put(0x33db32f8, ClassNames.TL_MESSAGES_TRANSLATE_RESULT);
+        ctorTargets.put(0x1a542004, ClassNames.TL_MESSAGES_TRANSLATE_RICH_MESSAGE);
+        ctorTargets.put(0x4203998f, ClassNames.TL_MESSAGES_TRANSLATED_RICH_MESSAGE);
+        ctorTargets.put(0x751f3146, ClassNames.TL_TEXT_WITH_ENTITIES);
+        ctorTargets.put(0xc4b9f9bb, ClassNames.TL_ERROR);
+        ctorTargets.put(0xa731e257, ClassNames.TL_MESSAGES_TOGGLE_DIALOG_PIN);
+        ctorTargets.put(0x3b1adf37, ClassNames.TL_MESSAGES_REORDER_PINNED_DIALOGS);
 
-        // Peer & InputPeer concrete subtypes (for deterministic field resolution via serializeToStream)
+        // Peer, InputPeer, Dialog & Document concrete subtypes
         final String PEER_USER_KEY = "_TL_peerUser";
         final String PEER_CHAT_KEY = "_TL_peerChat";
         final String PEER_CHANNEL_KEY = "_TL_peerChannel";
         final String INPUT_PEER_USER_KEY = "_TL_inputPeerUser";
         final String INPUT_PEER_CHAT_KEY = "_TL_inputPeerChat";
+        final String TL_DIALOG_KEY = "_TL_dialog";
+        final String TL_DOCUMENT_KEY = "_TL_document";
         ctorTargets.put(0x59511722, PEER_USER_KEY);
         ctorTargets.put(0x36c6019a, PEER_CHAT_KEY);
         ctorTargets.put(0xa2a5371e, PEER_CHANNEL_KEY);
         ctorTargets.put(0xdde8a54c, INPUT_PEER_USER_KEY);
         ctorTargets.put(0x35a95cb9, INPUT_PEER_CHAT_KEY);
+        ctorTargets.put(0xd58a08c6, TL_DIALOG_KEY);
+        ctorTargets.put(0xfc89f7f3, TL_DIALOG_KEY);
+        ctorTargets.put(0x8fd4c4d8, TL_DOCUMENT_KEY);
 
         Map<String, String> found = new HashMap<>();
         Map<String, Integer> targetMatchedCtor = new HashMap<>();
         Map<String, List<String>> descToTargets = new HashMap<>();
         scanner.findClassByPredicate(null, (desc, fields, methods) -> {
             if (!scanner.isSubclassOf(desc, tlObjectDesc)) return false;
+            boolean hasNamedSerialize = false;
             for (DexScanner.MethodInfo m : methods) {
-                if (m.codeOff == 0) continue;
+                if (m.codeOff != 0 && !m.isStatic && "V".equals(m.returnDesc)
+                        && m.paramDescs.length == 1 && "serializeToStream".equals(m.name)) {
+                    hasNamedSerialize = true;
+                    break;
+                }
+            }
+            for (DexScanner.MethodInfo m : methods) {
+                if (m.codeOff == 0 || m.isStatic || !"V".equals(m.returnDesc)
+                        || m.paramDescs.length != 1 || m.name.startsWith("<")) {
+                    continue;
+                }
+                if (hasNamedSerialize && !"serializeToStream".equals(m.name)) {
+                    continue;
+                }
                 for (Map.Entry<Integer, String> e : ctorTargets.entrySet()) {
                     if (m.containsConstInt(e.getKey())) {
                         String target = e.getValue();
@@ -496,8 +600,9 @@ final class TgnetMappingResolver {
         }
         String inputChannelDesc = ctx.classMap.containsKey(ClassNames.TL_INPUT_CHANNEL)
                 ? found.get(ClassNames.TL_INPUT_CHANNEL) : null;
-        String inputChannelBaseDesc = inputChannelDesc != null ? scanner.getSuperClass(inputChannelDesc) : null;
+        String inputChannelBaseDesc = findTlBaseClass(scanner, inputChannelDesc, tlObjectDesc);
         if (inputChannelDesc != null && inputChannelBaseDesc != null) {
+            ctx.addClass("org.telegram.tgnet.TLRPC$InputChannel", inputChannelBaseDesc);
             String cidField = MappingContext.hasFieldNamed(scanner, inputChannelBaseDesc, "channel_id")
                     ? "channel_id"
                     : findNthReadFieldInSerialize(scanner, inputChannelDesc, inputChannelBaseDesc, "J", 0);
@@ -654,8 +759,254 @@ final class TgnetMappingResolver {
                 }
             }
         }
-        resolveObfuscatedChatFlags(ctx, scanner);
+        // Resolve TLRPC$Dialog and TLRPC$Document base classes from concrete TL subtypes
+        String dialogBase = findTlBaseClass(scanner, found.get(TL_DIALOG_KEY), tlObjectDesc);
+        if (dialogBase != null) {
+            ctx.addClass("org.telegram.tgnet.TLRPC$Dialog", dialogBase);
+            if (peerDesc != null && !MappingContext.hasFieldNamed(scanner, dialogBase, "peer")) {
+                String dialogPeer = scanner.findSingleField(dialogBase, false, peerDesc);
+                if (dialogPeer != null) {
+                    ctx.addField("TLRPC$Dialog", "peer", dialogPeer);
+                }
+            }
+        }
+        String docBase = findTlBaseClass(scanner, found.get(TL_DOCUMENT_KEY), tlObjectDesc);
+        if (docBase != null) {
+            ctx.addClass("org.telegram.tgnet.TLRPC$Document", docBase);
+        }
+
+        resolveObfuscatedMediaFields(ctx, scanner, tlObjectDesc);
+
         return found.get(ClassNames.TL_MESSAGES_GET_SPONSORED_MESSAGES);
+    }
+
+    private static void resolveObfuscatedMediaFields(MappingContext ctx, DexScanner scanner, String tlObjectDesc) {
+        if (tlObjectDesc == null) return;
+        String mediaCls = ctx.classMap.get("org.telegram.tgnet.TLRPC$MessageMedia");
+        String docCls = ctx.classMap.get("org.telegram.tgnet.TLRPC$Document");
+        String mediaDesc = mediaCls != null ? DexScanner.javaToDesc(mediaCls) : null;
+        String docDesc = docCls != null ? DexScanner.javaToDesc(docCls) : null;
+        String peerCls = ctx.classMap.get("org.telegram.tgnet.TLRPC$Peer");
+        String peerDesc = peerCls != null ? DexScanner.javaToDesc(peerCls) : null;
+
+        // 1. TLRPC$Document#mime_type (unique String write in readParams) and #attributes (last ArrayList in serializeToStream)
+        if (docDesc != null && !MappingContext.hasFieldNamed(scanner, docDesc, "mime_type")) {
+            final String docDescFinal = docDesc;
+            scanner.findClassByPredicate(null, docDescFinal, (desc, fields, methods) -> {
+                boolean gotMime = ctx.fieldMap.containsKey("TLRPC$Document#mime_type");
+                boolean gotAttrs = ctx.fieldMap.containsKey("TLRPC$Document#attributes");
+                for (DexScanner.MethodInfo m : methods) {
+                    if (!gotMime && !m.isStatic && "V".equals(m.returnDesc) && m.paramDescs.length == 2
+                            && "Z".equals(m.paramDescs[1]) && m.getInsnsSize() > 50) {
+                        List<String> strs = new ArrayList<>();
+                        for (DexScanner.FieldInfo wf : scanner.getWrittenFieldsInMethod(desc, m.name, m.paramDescs, docDescFinal)) {
+                            if ("Ljava/lang/String;".equals(wf.typeDesc) && !strs.contains(wf.name)) {
+                                strs.add(wf.name);
+                            }
+                        }
+                        if (strs.size() == 1) {
+                            ctx.addField("TLRPC$Document", "mime_type", strs.get(0));
+                            gotMime = true;
+                        }
+                    } else if (!gotAttrs && !m.isStatic && "V".equals(m.returnDesc) && m.paramDescs.length == 1
+                            && m.getInsnsSize() > 50) {
+                        List<String> lists = new ArrayList<>();
+                        for (DexScanner.FieldInfo rf : scanner.getReadInstanceFieldsInMethod(desc, m.name, m.paramDescs, docDescFinal)) {
+                            if ("Ljava/util/ArrayList;".equals(rf.typeDesc) && !lists.contains(rf.name)) {
+                                lists.add(rf.name);
+                            }
+                        }
+                        if (lists.size() >= 2) {
+                            ctx.addField("TLRPC$Document", "attributes", lists.get(lists.size() - 1));
+                            gotAttrs = true;
+                        }
+                    }
+                }
+                return gotMime && gotAttrs;
+            });
+        }
+
+        if (mediaDesc == null || MappingContext.hasFieldNamed(scanner, mediaDesc, "document")) {
+            return;
+        }
+        String docFieldTmp = docDesc != null ? scanner.findSingleField(mediaDesc, false, docDesc) : null;
+        if (docFieldTmp != null) {
+            ctx.addField("TLRPC$MessageMedia", "document", docFieldTmp);
+        }
+
+        // 2. First locate TL_messageMediaDocument to map video/round/voice booleans and learn TLRPC$Photo type
+        final String mediaDescFinal = mediaDesc;
+        final String docFieldFinal = docFieldTmp;
+        final String[] photoTypeHolder = new String[1];
+        if (docFieldFinal != null) {
+            scanner.findClassByPredicate(null, mediaDescFinal, (desc, fields, methods) -> {
+                for (DexScanner.MethodInfo m : methods) {
+                    if (!m.isStatic && "V".equals(m.returnDesc) && m.paramDescs.length == 2
+                            && "Z".equals(m.paramDescs[1])) {
+                        boolean writesDoc = false;
+                        List<String> bools = new ArrayList<>();
+                        String coverType = null;
+                        for (DexScanner.FieldInfo wf : scanner.getWrittenFieldsInMethod(desc, m.name, m.paramDescs, mediaDescFinal)) {
+                            if (docFieldFinal.equals(wf.name)) {
+                                writesDoc = true;
+                            } else if ("Z".equals(wf.typeDesc) && !bools.contains(wf.name)) {
+                                bools.add(wf.name);
+                            } else if (coverType == null && scanner.isSubclassOf(wf.typeDesc, tlObjectDesc)) {
+                                coverType = wf.typeDesc;
+                            }
+                        }
+                        if (writesDoc && bools.size() >= 5) {
+                            ctx.addField("TLRPC$MessageMedia", "video", bools.get(2));
+                            ctx.addField("TLRPC$MessageMedia", "round", bools.get(3));
+                            ctx.addField("TLRPC$MessageMedia", "voice", bools.get(4));
+                            photoTypeHolder[0] = coverType;
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            });
+        }
+
+        // 3. Single pass over TLRPC$MessageMedia subclasses to resolve Empty, Photo, Geo, WebPage, Contact, Story, Poll, Dice
+        final String photoType = photoTypeHolder[0];
+        scanner.findClassByPredicate(null, mediaDescFinal, (desc, fields, methods) -> {
+            for (DexScanner.MethodInfo m : methods) {
+                if (!m.isStatic && "V".equals(m.returnDesc) && m.paramDescs.length == 1
+                        && m.getInsnsSize() <= 10 && m.containsConstInt(0x3ded6320)) {
+                    ctx.addClass("org.telegram.tgnet.TLRPC$TL_messageMediaEmpty", desc);
+                    continue;
+                }
+                if (!m.isStatic && "V".equals(m.returnDesc) && m.paramDescs.length == 2
+                        && "Z".equals(m.paramDescs[1])) {
+                    List<DexScanner.FieldInfo> mWrites = scanner.getWrittenFieldsInMethod(desc, m.name, m.paramDescs, mediaDescFinal);
+                    List<DexScanner.FieldInfo> allWrites = scanner.getWrittenFieldsInMethod(desc, m.name, m.paramDescs, null);
+                    List<DexScanner.FieldInfo> sWrites = new ArrayList<>();
+                    for (DexScanner.FieldInfo wf : allWrites) {
+                        if (!mediaDescFinal.equals(wf.ownerDesc)) sWrites.add(wf);
+                    }
+
+                    List<String> mBools = new ArrayList<>();
+                    List<String> mStrs = new ArrayList<>();
+                    List<String> mLongs = new ArrayList<>();
+                    List<DexScanner.FieldInfo> mTls = new ArrayList<>();
+                    for (DexScanner.FieldInfo wf : mWrites) {
+                        if ("Z".equals(wf.typeDesc) && !mBools.contains(wf.name)) {
+                            mBools.add(wf.name);
+                        } else if ("Ljava/lang/String;".equals(wf.typeDesc) && !mStrs.contains(wf.name)) {
+                            mStrs.add(wf.name);
+                        } else if ("J".equals(wf.typeDesc) && !mLongs.contains(wf.name)) {
+                            mLongs.add(wf.name);
+                        } else if (scanner.isSubclassOf(wf.typeDesc, tlObjectDesc)) {
+                            boolean dup = false;
+                            for (DexScanner.FieldInfo x : mTls) {
+                                if (x.name.equals(wf.name)) {
+                                    dup = true;
+                                    break;
+                                }
+                            }
+                            if (!dup) mTls.add(wf);
+                        }
+                    }
+
+                    // Photo (TL_messageMediaPhoto)
+                    if (!ctx.fieldMap.containsKey("TLRPC$MessageMedia#photo")
+                            && mBools.size() <= 3 && mStrs.isEmpty() && sWrites.isEmpty()) {
+                        for (DexScanner.FieldInfo tf : mTls) {
+                            if ((photoType != null && photoType.equals(tf.typeDesc))
+                                    || (photoType == null && mTls.size() == 1
+                                    && (docFieldFinal == null || !docFieldFinal.equals(tf.name))
+                                    && scanner.getFields(tf.typeDesc).size() >= 10)) {
+                                ctx.addField("TLRPC$MessageMedia", "photo", tf.name);
+                                break;
+                            }
+                        }
+                    }
+
+                    // Geo (TL_messageMediaGeo: single GeoPoint TLObject field with 2 double fields lat/_long)
+                    if (!ctx.fieldMap.containsKey("TLRPC$MessageMedia#geo")
+                            && mWrites.size() == 1 && mTls.size() == 1 && sWrites.isEmpty()
+                            && m.getInsnsSize() < 25) {
+                        int doubles = 0;
+                        for (DexScanner.FieldInfo gf : scanner.getFields(mTls.get(0).typeDesc)) {
+                            if (!gf.isStatic && "D".equals(gf.typeDesc)) doubles++;
+                        }
+                        if (doubles == 2) {
+                            ctx.addField("TLRPC$MessageMedia", "geo", mTls.get(0).name);
+                        }
+                    }
+
+                    // WebPage (TL_messageMediaWebPage: 4 booleans + 1 TLObject webpage)
+                    if (!ctx.fieldMap.containsKey("TLRPC$MessageMedia#webpage")
+                            && mBools.size() == 4 && mTls.size() == 1 && mStrs.isEmpty() && sWrites.isEmpty()) {
+                        ctx.addField("TLRPC$MessageMedia", "webpage", mTls.get(0).name);
+                    }
+
+                    // Contact (TL_messageMediaContact: 4 strings + 1 long)
+                    if (!ctx.fieldMap.containsKey("TLRPC$MessageMedia#phone_number")
+                            && mStrs.size() == 4 && mLongs.size() == 1 && mBools.isEmpty()
+                            && mTls.isEmpty() && sWrites.isEmpty()) {
+                        ctx.addField("TLRPC$MessageMedia", "phone_number", mStrs.get(0));
+                    }
+
+                    // Story (TL_messageMediaStory: 1 boolean + peer + storyItem)
+                    if (!ctx.fieldMap.containsKey("TLRPC$MessageMedia#storyItem")
+                            && peerDesc != null && mBools.size() == 1 && mTls.size() == 2 && sWrites.isEmpty()) {
+                        boolean hasPeer = false;
+                        String storyField = null;
+                        for (DexScanner.FieldInfo tf : mTls) {
+                            if (peerDesc.equals(tf.typeDesc)) hasPeer = true;
+                            else storyField = tf.name;
+                        }
+                        if (hasPeer && storyField != null) {
+                            ctx.addField("TLRPC$MessageMedia", "storyItem", storyField);
+                        }
+                    }
+
+                    // Poll (TL_messageMediaPoll: own attached_media field of type TLRPC$MessageMedia)
+                    if (!ctx.classMap.containsKey("org.telegram.tgnet.TLRPC$TL_messageMediaPoll")) {
+                        for (DexScanner.FieldInfo sw : sWrites) {
+                            if (mediaDescFinal.equals(sw.typeDesc)) {
+                                ctx.addClass("org.telegram.tgnet.TLRPC$TL_messageMediaPoll", desc);
+                                break;
+                            }
+                        }
+                    }
+
+                    // Dice (TL_messageMediaDice: flags on base + own int + own String emoticon)
+                    if (!ctx.classMap.containsKey("org.telegram.tgnet.TLRPC$TL_messageMediaDice")
+                            && mWrites.size() == 1 && "I".equals(mWrites.get(0).typeDesc)
+                            && sWrites.size() >= 2 && sWrites.size() <= 3) {
+                        boolean hasInt = false;
+                        boolean hasStr = false;
+                        for (DexScanner.FieldInfo sw : sWrites) {
+                            if ("I".equals(sw.typeDesc)) hasInt = true;
+                            if ("Ljava/lang/String;".equals(sw.typeDesc)) hasStr = true;
+                        }
+                        if (hasInt && hasStr) {
+                            ctx.addClass("org.telegram.tgnet.TLRPC$TL_messageMediaDice", desc);
+                        }
+                    }
+                }
+            }
+            return false;
+        });
+    }
+
+    private static String findTlBaseClass(DexScanner scanner, String subDesc, String tlObjectDesc) {
+        if (subDesc == null || tlObjectDesc == null) return null;
+        String cur = scanner.getSuperClass(subDesc);
+        if (cur == null || tlObjectDesc.equals(cur) || "Ljava/lang/Object;".equals(cur)) {
+            return null;
+        }
+        for (int hop = 0; hop < 4; hop++) {
+            String sup = scanner.getSuperClass(cur);
+            if (sup == null || tlObjectDesc.equals(sup) || "Ljava/lang/Object;".equals(sup)) {
+                return cur;
+            }
+            cur = sup;
+        }
+        return cur;
     }
 
     private static final class TlMergeProbe {
@@ -678,7 +1029,8 @@ final class TgnetMappingResolver {
             DexScanner scanner, String desc, Integer matchedCtor) {
         DexScanner.MethodInfo fallback = null;
         for (DexScanner.MethodInfo m : scanner.getMethods(desc)) {
-            if (m.isStatic || !"V".equals(m.returnDesc) || m.paramDescs.length != 1) continue;
+            if (m.isStatic || !"V".equals(m.returnDesc) || m.paramDescs.length != 1
+                    || m.name.startsWith("<")) continue;
             if ("serializeToStream".equals(m.name)) {
                 return m;
             }
@@ -693,53 +1045,65 @@ final class TgnetMappingResolver {
             MappingContext ctx, DexScanner scanner, String readDiscDesc) {
         if (readDiscDesc == null) return;
         String resolvedInputPeerDesc = ctx.resolvedDescOrRaw("org.telegram.tgnet.TLRPC$InputPeer");
-        String fallbackField = null;
         for (DexScanner.FieldInfo f : scanner.getFields(readDiscDesc)) {
             if (f.isStatic) continue;
             if (resolvedInputPeerDesc.equals(f.typeDesc)) {
                 ctx.addField("TLRPC$TL_messages_readDiscussion", "peer", f.name);
                 return;
             }
-            if (fallbackField == null && f.typeDesc.startsWith("L")
-                    && !f.typeDesc.startsWith("Ljava/") && !f.typeDesc.startsWith("Landroid/")) {
-                fallbackField = f.name;
-            }
-        }
-        if (fallbackField != null) {
-            ctx.addField("TLRPC$TL_messages_readDiscussion", "peer", fallbackField);
         }
     }
 
-    private static void resolveObfuscatedChatFlags(MappingContext ctx, DexScanner scanner) {
+    static void resolveObfuscatedChatFlags(MappingContext ctx, DexScanner scanner) {
         String chatDesc = ctx.resolvedDescOrRaw(ClassNames.TLRPC_CHAT);
         if (chatDesc == null || MappingContext.hasFieldNamed(scanner, chatDesc, "broadcast")) {
             return;
         }
-        final AtomicReference<List<String>> bestHolder = new AtomicReference<>();
-        scanner.findClassByPredicate(null, (desc, fields, methods) -> {
-            if (!chatDesc.equals(scanner.getSuperClass(desc))) return false;
+        final AtomicReference<List<String>> bestBools = new AtomicReference<>();
+        final AtomicReference<List<String>> bestLongs = new AtomicReference<>();
+        final AtomicReference<List<String>> bestStrings = new AtomicReference<>();
+        scanner.findClassByPredicate(null, chatDesc, (desc, fields, methods) -> {
             for (DexScanner.MethodInfo m : methods) {
                 if (!m.isStatic && "V".equals(m.returnDesc)
                         && m.paramDescs.length == 2 && "Z".equals(m.paramDescs[1])
                         && m.getInsnsSize() > 200) {
                     List<String> bools = new ArrayList<>();
+                    List<String> longs = new ArrayList<>();
+                    List<String> strings = new ArrayList<>();
                     for (DexScanner.FieldInfo wf : scanner.getWrittenFieldsInMethod(desc, m.name, m.paramDescs, chatDesc)) {
                         if ("Z".equals(wf.typeDesc) && !bools.contains(wf.name)) {
                             bools.add(wf.name);
+                        } else if ("J".equals(wf.typeDesc) && !longs.contains(wf.name)) {
+                            longs.add(wf.name);
+                        } else if ("Ljava/lang/String;".equals(wf.typeDesc) && !strings.contains(wf.name)) {
+                            strings.add(wf.name);
                         }
                     }
-                    List<String> cur = bestHolder.get();
+                    List<String> cur = bestBools.get();
                     if (bools.size() >= 20 && (cur == null || bools.size() > cur.size())) {
-                        bestHolder.set(bools);
+                        bestBools.set(bools);
+                        bestLongs.set(longs);
+                        bestStrings.set(strings);
                     }
                 }
             }
             return false;
         });
-        List<String> bools = bestHolder.get();
+        List<String> bools = bestBools.get();
         if (bools != null && bools.size() > 4) {
             ctx.addField("TLRPC$Chat", "broadcast", bools.get(2));
             ctx.addField("TLRPC$Chat", "megagroup", bools.get(4));
+        }
+        List<String> longs = bestLongs.get();
+        if (longs != null && !longs.isEmpty()) {
+            ctx.addField("TLRPC$Chat", "id", longs.get(0));
+            if (longs.size() >= 2) {
+                ctx.addField("TLRPC$Chat", "access_hash", longs.get(1));
+            }
+        }
+        List<String> strings = bestStrings.get();
+        if (strings != null && strings.size() >= 2) {
+            ctx.addField("TLRPC$Chat", "username", strings.get(1));
         }
     }
 
@@ -775,9 +1139,6 @@ final class TgnetMappingResolver {
                         }
                         if (intValMeth != null) break;
                     }
-                }
-                if (intValMeth == null) {
-                    intValMeth = scanner.findSingleMethod(cursorDesc, false, "I", "I");
                 }
             }
             ctx.addMethod("SQLiteCursor", "intValue", intValMeth);
@@ -860,7 +1221,6 @@ final class TgnetMappingResolver {
         // 2. Map all candidate LongSparseArray fields on MessagesController
         Map<String, String> lsaFieldTypes = new HashMap<>();
         Map<String, String> lsaTypeGetMethod = new HashMap<>();
-        String firstLsaField = null;
         for (DexScanner.FieldInfo f : scanner.getFields(msgCtrlDesc)) {
             if (!f.isStatic && !f.typeDesc.startsWith("Lorg/telegram/")
                     && !f.typeDesc.startsWith("Landroid/") && !f.typeDesc.startsWith("Ljava/")) {
@@ -871,7 +1231,6 @@ final class TgnetMappingResolver {
                 }
                 if (getLong != null) {
                     lsaFieldTypes.put(f.name, f.typeDesc);
-                    if (firstLsaField == null) firstLsaField = f.name;
                 }
             }
         }
@@ -889,9 +1248,8 @@ final class TgnetMappingResolver {
             }
         }
 
-        String helperMatchedField = null;
         for (DexScanner.MethodInfo m : scanner.getMethods(msgCtrlDesc)) {
-            if (m.isStatic || m.paramDescs.length != 2) continue;
+            if (m.isStatic || m.paramDescs.length != 2 || !delCalledNames.contains(m.name)) continue;
             boolean isTwoArg = ("J".equals(m.paramDescs[0]) && "Ljava/util/ArrayList;".equals(m.paramDescs[1]))
                     || ("Ljava/util/ArrayList;".equals(m.paramDescs[0]) && "J".equals(m.paramDescs[1]));
             if (!isTwoArg) continue;
@@ -900,31 +1258,6 @@ final class TgnetMappingResolver {
 
             for (DexScanner.FieldInfo rf : scanner.getReadInstanceFieldsInMethod(msgCtrlDesc, m.name, m.paramDescs, msgCtrlDesc)) {
                 if (lsaFieldTypes.containsKey(rf.name)) {
-                    if (delCalledNames.contains(m.name)) {
-                        String lsaType = lsaFieldTypes.get(rf.name);
-                        ctx.addClass(ClassNames.LONG_SPARES_ARRAY, lsaType);
-                        ctx.addMethod("LongSparseArray", "get", lsaTypeGetMethod.get(lsaType));
-                        ctx.addField("MessagesController", "dialogMessage", rf.name);
-                        return;
-                    }
-                    if (helperMatchedField == null && insns >= 40 && insns <= 160) {
-                        helperMatchedField = rf.name;
-                    }
-                }
-            }
-        }
-        if (helperMatchedField != null) {
-            String lsaType = lsaFieldTypes.get(helperMatchedField);
-            ctx.addClass(ClassNames.LONG_SPARES_ARRAY, lsaType);
-            ctx.addMethod("LongSparseArray", "get", lsaTypeGetMethod.get(lsaType));
-            ctx.addField("MessagesController", "dialogMessage", helperMatchedField);
-            return;
-        }
-
-        // 4. Fallback: field read directly in deleteMessages, or first LongSparseArray field
-        if (deleteMeth != null) {
-            for (DexScanner.FieldInfo rf : scanner.getReadInstanceFieldsInMethod(msgCtrlDesc, deleteMeth, null, msgCtrlDesc)) {
-                if (lsaFieldTypes.containsKey(rf.name)) {
                     String lsaType = lsaFieldTypes.get(rf.name);
                     ctx.addClass(ClassNames.LONG_SPARES_ARRAY, lsaType);
                     ctx.addMethod("LongSparseArray", "get", lsaTypeGetMethod.get(lsaType));
@@ -932,12 +1265,6 @@ final class TgnetMappingResolver {
                     return;
                 }
             }
-        }
-        if (firstLsaField != null) {
-            String lsaType = lsaFieldTypes.get(firstLsaField);
-            ctx.addClass(ClassNames.LONG_SPARES_ARRAY, lsaType);
-            ctx.addMethod("LongSparseArray", "get", lsaTypeGetMethod.get(lsaType));
-            ctx.addField("MessagesController", "dialogMessage", firstLsaField);
         }
     }
 
@@ -966,8 +1293,8 @@ final class TgnetMappingResolver {
             }
         }
 
-        boolean foundRemovePromo = false;
-        String promoDlgField = scanner.findSingleField(msgCtrlDesc, false, "Lorg/telegram/tgnet/TLRPC$Dialog;");
+        String promoDlgField = scanner.findSingleField(msgCtrlDesc, false,
+                ctx.resolvedDescOrRaw("org.telegram.tgnet.TLRPC$Dialog"));
         if (promoDlgField != null) {
             for (DexScanner.MethodInfo m : scanner.getMethods(msgCtrlDesc)) {
                 if (m.isStatic || !"V".equals(m.returnDesc) || m.paramDescs.length != 0
@@ -975,50 +1302,8 @@ final class TgnetMappingResolver {
                 for (DexScanner.FieldInfo wf : scanner.getWrittenFieldsInMethod(msgCtrlDesc, m.name, new String[0], msgCtrlDesc)) {
                     if (promoDlgField.equals(wf.name)) {
                         ctx.addMethod("MessagesController", "removePromoDialog", m.name);
-                        foundRemovePromo = true;
                         break;
                     }
-                }
-            }
-        }
-        if (!foundRemovePromo) {
-            Map<String, Integer> typeCounts = new HashMap<>();
-            for (DexScanner.FieldInfo f : scanner.getFields(msgCtrlDesc)) {
-                if (!f.isStatic) typeCounts.merge(f.typeDesc, 1, Integer::sum);
-            }
-            for (DexScanner.MethodInfo m : scanner.getMethods(msgCtrlDesc)) {
-                if (m.isStatic || !"V".equals(m.returnDesc) || m.paramDescs.length != 0
-                        || m.name.startsWith("lambda$")) continue;
-                int sz = m.getInsnsSize();
-                if (sz < 25 || sz > 120) continue;
-                List<DexScanner.FieldInfo> written = scanner.getWrittenFieldsInMethod(
-                        msgCtrlDesc, m.name, new String[0], msgCtrlDesc);
-                if (written.size() != 1) continue;
-                DexScanner.FieldInfo wf = written.get(0);
-                if (!Integer.valueOf(1).equals(typeCounts.get(wf.typeDesc))
-                        || wf.typeDesc.length() <= 1
-                        || wf.typeDesc.startsWith("Ljava/")
-                        || wf.typeDesc.startsWith("Landroid/")) {
-                    continue;
-                }
-                boolean callsLongValOf = false;
-                boolean callsNotifPost = false;
-                boolean callsSelfWithFieldType = false;
-                for (DexScanner.MethodRef mr : scanner.getCalledMethodsInMethod(
-                        msgCtrlDesc, m.name, new String[0], null)) {
-                    if ("Ljava/lang/Long;".equals(mr.ownerDesc) && "valueOf".equals(mr.name)) {
-                        callsLongValOf = true;
-                    } else if ("V".equals(mr.returnDesc) && mr.paramDescs.length == 2
-                            && "I".equals(mr.paramDescs[0]) && "[Ljava/lang/Object;".equals(mr.paramDescs[1])) {
-                        callsNotifPost = true;
-                    } else if (msgCtrlDesc.equals(mr.ownerDesc) && "V".equals(mr.returnDesc)
-                            && mr.paramDescs.length == 1 && wf.typeDesc.equals(mr.paramDescs[0])) {
-                        callsSelfWithFieldType = true;
-                    }
-                }
-                if (callsLongValOf && callsNotifPost && callsSelfWithFieldType) {
-                    ctx.addMethod("MessagesController", "removePromoDialog", m.name);
-                    break;
                 }
             }
         }
@@ -1299,10 +1584,6 @@ final class TgnetMappingResolver {
 
             if (searchUnpinRunner && unpinRunnerHolder[0] != null) {
                 ctx.addClass(ClassNames.UNPIN_DIALOGS_RUNNABLE, unpinRunnerHolder[0]);
-                String mName = findUnpinAllExceptNewMethod(scanner, msgStorageDesc, unpinRunnerHolder[0]);
-                if (mName != null) {
-                    ctx.addMethod("MessagesStorage", "unpinAllDialogsExceptNew", mName);
-                }
             }
 
             if (appConfigIntHolder[0] != null) {

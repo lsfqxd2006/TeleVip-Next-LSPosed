@@ -43,7 +43,6 @@ public class SettingsHook {
 
     static final int MAX_BUILTIN_VIEW_TYPE = 1000;
     private static final int TELEVIP_ITEM_ID = 8353847;
-    private static final String EXTRA_TELEVIP_ICON = "isTeleVipIcon";
     private static final String TAG_CHRISTMAS_TRAIL = "televip_xmas_trail";
 
     private Constructor<?> itemConstructor;
@@ -53,49 +52,34 @@ public class SettingsHook {
 
             GhostDrawable ghostDrawable = new GhostDrawable();
 
-            Class<?> settingCellClass = ClassLoad.getClass(ClassNames.SETTINGS_ACTIVITY_SETTING_CELL, Utils.classLoader, false);
-            if (settingCellClass != null) {
-                XposedCompat.hookAllMethods(settingCellClass, Obfuscate.getMethodName("SettingsActivity$SettingCell", "set"), new BaseMethodHook() {
-                    @Override
-                    protected void beforeMethod(MethodHookParam param) {
-                        if (param.args != null && param.args.length >= 3
-                                && param.args[2] instanceof Integer && ((Integer) param.args[2]) == TELEVIP_ITEM_ID) {
-                            param.setObjectExtra(EXTRA_TELEVIP_ICON, Boolean.TRUE);
-                            param.args[2] = android.R.color.transparent;
-                        }
-                    }
-
+            // Hook Factory#bindView directly and pass transparent icon resource so R8-inlined SettingCell#set
+            // can never crash with Resources.NotFoundException (works across Telegram 13.4+ & all clients with SettingCell$Factory).
+            String bindName = Obfuscate.getMethodName("SettingsActivity$SettingCell$Factory", "bindView");
+            List<Method> factoryBindMethods = findFactoryBindViewMethods(SettingsActivity$SettingCell$FactoryClass, bindName);
+            if (!factoryBindMethods.isEmpty() && XposedCompat.getBackend() != null) {
+                BaseMethodHook bindHook = new BaseMethodHook() {
                     @Override
                     protected void afterMethod(MethodHookParam param) {
-                        boolean isTeleVip = Boolean.TRUE.equals(param.getObjectExtra(EXTRA_TELEVIP_ICON));
-                        if (isTeleVip) {
-                            ImageView iconView = findSettingCellIconView(param.thisObject);
-                            if (iconView != null) {
-                                iconView.setImageDrawable(ghostDrawable);
-                            }
-                        }
-                        syncFestiveEntryDecor(param.thisObject, isTeleVip);
-                    }
-                });
-            } else {
-                String bindName = Obfuscate.getMethodName("SettingsActivity$SettingCell$Factory", "bindView");
-                if (bindName != null) {
-                    XposedCompat.hookAllMethods(SettingsActivity$SettingCell$FactoryClass, bindName, new BaseMethodHook() {
-                        @Override
-                        protected void afterMethod(MethodHookParam param) {
-                            if (param.args.length >= 2 && param.args[0] instanceof View && param.args[1] != null) {
-                                UItem uItem = new UItem(param.args[1]);
-                                boolean isTeleVip = uItem.getID() == 8353847;
-                                if (isTeleVip) {
-                                    ImageView iconView = findSettingCellIconView(param.args[0]);
-                                    if (iconView != null) {
-                                        iconView.setImageDrawable(ghostDrawable);
-                                    }
+                        if (param.args != null && param.args.length >= 2
+                                && param.args[0] instanceof View && param.args[1] != null) {
+                            UItem uItem = new UItem(param.args[1]);
+                            boolean isTeleVip = uItem.getID() == TELEVIP_ITEM_ID;
+                            if (isTeleVip) {
+                                ImageView iconView = findSettingCellIconView(param.args[0]);
+                                if (iconView != null) {
+                                    iconView.setImageDrawable(ghostDrawable);
                                 }
-                                syncFestiveEntryDecor(param.args[0], isTeleVip);
                             }
+                            syncFestiveEntryDecor(param.args[0], isTeleVip);
                         }
-                    });
+                    }
+                };
+                try {
+                    for (Method bindMethod : factoryBindMethods) {
+                        XposedCompat.hookMethod(bindMethod, bindHook);
+                    }
+                } catch (Throwable t) {
+                    Logger.e(t);
                 }
             }
 
@@ -129,7 +113,7 @@ public class SettingsHook {
                                 Object uItem = null;
                                 try {
                                     String entryTitle = formatEntryTitle("TeleVip Next", LocaleController.isRTL());
-                                    int iconArg = settingCellClass != null ? TELEVIP_ITEM_ID : android.R.color.transparent;
+                                    int iconArg = android.R.color.transparent;
                                     Method m6 = ReflectHelper.findMethodExactIfExists(SettingsActivity$SettingCell$FactoryClass, ofName,
                                             int.class, int.class, int.class, int.class, CharSequence.class, CharSequence.class);
                                     if (m6 != null) {
@@ -164,7 +148,9 @@ public class SettingsHook {
 
                                 int targetIdx = -1;
                                 for (int i = 0; i < arrayList.size(); i++) {
-                                    UItem item = new UItem(arrayList.get(i));
+                                    Object rawElem = arrayList.get(i);
+                                    if (rawElem == null || (UItemClass != null && !UItemClass.isInstance(rawElem))) continue;
+                                    UItem item = new UItem(rawElem);
                                     if (item.getText() != null && item.getSubtext() != null) {
                                         targetIdx = i;
                                         break;
@@ -172,7 +158,9 @@ public class SettingsHook {
                                 }
                                 if (targetIdx < 0) {
                                     for (int i = 0; i < arrayList.size(); i++) {
-                                        UItem item = new UItem(arrayList.get(i));
+                                        Object rawElem = arrayList.get(i);
+                                        if (rawElem == null || (UItemClass != null && !UItemClass.isInstance(rawElem))) continue;
+                                        UItem item = new UItem(rawElem);
                                         if (item.getText() != null) {
                                             targetIdx = i;
                                             break;
@@ -225,6 +213,29 @@ public class SettingsHook {
         } catch (Throwable t){
             Logger.e(t);
         }
+    }
+
+    private static List<Method> findFactoryBindViewMethods(Class<?> factoryClass, String bindMethodName) {
+        List<Method> matches = new ArrayList<>();
+        if (factoryClass == null || bindMethodName == null || bindMethodName.isEmpty()) {
+            return matches;
+        }
+        try {
+            for (Method m : factoryClass.getDeclaredMethods()) {
+                int mods = m.getModifiers();
+                if (Modifier.isStatic(mods) || Modifier.isAbstract(mods)) continue;
+                if (!bindMethodName.equals(m.getName())) continue;
+                Class<?>[] pt = m.getParameterTypes();
+                if (m.getReturnType() == void.class && pt.length >= 2
+                        && View.class.isAssignableFrom(pt[0])) {
+                    matches.add(m);
+                }
+            }
+        } catch (Throwable t) {
+            Logger.e(t);
+            matches.clear();
+        }
+        return matches;
     }
 
     private static String formatEntryTitle(String title, boolean telegramRtl) {
@@ -425,13 +436,48 @@ public class SettingsHook {
                         }
                     }
                     if (!hasOtherFields && intFields.size() == 2) {
-                        result.add(new SectionListInfo((ArrayList<Object>) rawList, secClass, intFields.get(0), intFields.get(1)));
+                        Field[] ordered = orderSectionFields(intFields.get(0), intFields.get(1), rawList, secClass);
+                        result.add(new SectionListInfo((ArrayList<Object>) rawList, secClass, ordered[0], ordered[1]));
                     }
                 }
             }
         } catch (Throwable ignored) {
         }
         return result;
+    }
+
+    /**
+     * Resolves {@code (startField, endField)} on {@code UniversalAdapter$Section} reliably across
+     * both unobfuscated builds (where DEX alphabetical order places {@code "end"} before {@code "start"})
+     * and R8-obfuscated builds (via live invariant {@code start <= end} or open trailing {@code end == -1}).
+     */
+    private static Field[] orderSectionFields(Field f0, Field f1, List<?> rawList, Class<?> secClass) {
+        String n0 = f0.getName();
+        String n1 = f1.getName();
+        if ("start".equals(n0) || "end".equals(n1)) {
+            return new Field[]{f0, f1};
+        }
+        if ("start".equals(n1) || "end".equals(n0)) {
+            return new Field[]{f1, f0};
+        }
+        int f0IsStartVotes = 0;
+        int f1IsStartVotes = 0;
+        for (Object elem : rawList) {
+            if (elem == null || !secClass.isInstance(elem)) continue;
+            try {
+                int v0 = f0.getInt(elem);
+                int v1 = f1.getInt(elem);
+                if (v0 >= 0 && v1 == -1) {
+                    f0IsStartVotes += 2;
+                } else if (v1 >= 0 && v0 == -1) {
+                    f1IsStartVotes += 2;
+                } else if (v0 >= 0 && v1 >= 0 && v0 != v1) {
+                    if (v0 < v1) f0IsStartVotes++;
+                    else f1IsStartVotes++;
+                }
+            } catch (Throwable ignored) {}
+        }
+        return f1IsStartVotes > f0IsStartVotes ? new Field[]{f1, f0} : new Field[]{f0, f1};
     }
 
     private static int snapToCardStart(

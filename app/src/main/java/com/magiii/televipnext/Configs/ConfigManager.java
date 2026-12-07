@@ -6,6 +6,7 @@ import com.magiii.televipnext.features.ui.AlwaysShowDownloads;
 import com.magiii.televipnext.features.ui.AlwaysShowProxy;
 import com.magiii.televipnext.features.ui.BottomBarTabsConfig;
 import com.magiii.televipnext.features.ui.DisableChannelSwipeBack;
+import com.magiii.televipnext.features.ui.DisableNextChannel;
 import com.magiii.televipnext.features.ui.DisableNumberRounding;
 import com.magiii.televipnext.features.ui.DisableProfileSwipeBack;
 import com.magiii.televipnext.features.ui.EnableNewsFeed;
@@ -93,7 +94,6 @@ public class ConfigManager {
     public static ConfigItem showDeletedPrivate;
     public static ConfigItem showDeletedGroups;
     public static ConfigItem showDeletedChannels;
-    public static ConfigItem clearDeletedMessages;
     public static ConfigItem showDeletedMessages;
     public static ConfigItem showMessageId;
     public static ConfigItem showForwardedDate;
@@ -122,6 +122,7 @@ public class ConfigManager {
     public static ConfigItem hidePinnedMessages;
     public static ConfigItem disableChannelSwipeBack;
     public static ConfigItem disableProfileSwipeBack;
+    public static ConfigItem disableNextChannel;
     public static ConfigItem hideProxySponsor;
     public static ConfigItem hideSponsoredAds;
     public static ConfigItem showUserID;
@@ -258,20 +259,11 @@ public class ConfigManager {
             }
         }
 
-        List<ConfigItem> childrenDeleted = new ArrayList<>();
         showDeletedPrivate = bindNative(new ConfigItem(ConfigItem.SWITCH, Keys.ShowDeletedPrivate, ConfigPreferences.getBoolean(Keys.ShowDeletedPrivate), ShowDeletedMessages::init));
-        childrenDeleted.add(showDeletedPrivate);
-
         showDeletedGroups = bindNative(new ConfigItem(ConfigItem.SWITCH, Keys.ShowDeletedGroups, ConfigPreferences.getBoolean(Keys.ShowDeletedGroups), ShowDeletedMessages::init));
-        childrenDeleted.add(showDeletedGroups);
-
         showDeletedChannels = bindNative(new ConfigItem(ConfigItem.SWITCH, Keys.ShowDeletedChannels, ConfigPreferences.getBoolean(Keys.ShowDeletedChannels), ShowDeletedMessages::init));
-        childrenDeleted.add(showDeletedChannels);
 
-        clearDeletedMessages = bindNative(new ConfigItem(ConfigItem.TEXT, Keys.ClearDeletedMessages));
-        childrenDeleted.add(clearDeletedMessages);
-
-        showDeletedMessages = bindNative(new ConfigItem(ConfigItem.EXPANDABLE_SWITCH, Keys.ShowDeletedMessages, childrenDeleted));
+        showDeletedMessages = bindNative(new ConfigItem(ConfigItem.TEXT, Keys.ShowDeletedMessages, isShowDeletedAnyEnabled(), ShowDeletedMessages::init));
         items.add(showDeletedMessages);
 
         showMessageId = bindNative(new ConfigItem(ConfigItem.SWITCH, Keys.ShowMessageID, ConfigPreferences.getBoolean(Keys.ShowMessageID), MessageTimeModifier::init));
@@ -366,6 +358,9 @@ public class ConfigManager {
 
         disableProfileSwipeBack = bindNative(new ConfigItem(ConfigItem.SWITCH, Keys.DisableProfileSwipeBack, ConfigPreferences.getBoolean(Keys.DisableProfileSwipeBack), DisableProfileSwipeBack::init));
         items.add(disableProfileSwipeBack);
+
+        disableNextChannel = bindNative(new ConfigItem(ConfigItem.SWITCH, Keys.DisableNextChannel, ConfigPreferences.getBoolean(Keys.DisableNextChannel), DisableNextChannel::init));
+        items.add(disableNextChannel);
 
         hideProxySponsor = bindNative(new ConfigItem(ConfigItem.SWITCH, Keys.HideProxySponsor, true, ConfigPreferences.getBoolean(Keys.HideProxySponsor), HideProxySponsor::init));
         items.add(hideProxySponsor);
@@ -616,9 +611,12 @@ public class ConfigManager {
             if (hideSponsoredAds != null && !hideSponsoredAds.isNativeBuiltIn()) {
                 HideSponsoredAds.init();
             }
-            if (showDeletedMessages != null && !showDeletedMessages.isNativeBuiltIn()
-                    && !showDeletedMessages.isAllSwitchChildrenNative()) {
-                ShowDeletedMessages.initMenuHooks();
+            if (showDeletedMessages != null && !showDeletedMessages.isNativeBuiltIn()) {
+                if (isShowDeletedAnyEnabled()) {
+                    ShowDeletedMessages.init();
+                } else {
+                    ShowDeletedMessages.initMenuHooks();
+                }
             }
             if (messageFilters != null && !messageFilters.isNativeBuiltIn()) {
                 MessageFilterHooks.init();

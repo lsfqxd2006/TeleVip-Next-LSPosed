@@ -107,7 +107,6 @@ public class ClassNames {
     public static final String VIEW_PAGER_ACTIVITY_PAGER_LAYOUT = "org.telegram.ui.ViewPagerActivity$ViewPagerActivityPagerLayout";
     public static final String PROFILE_LIST_ADAPTER = "org.telegram.ui.ProfileActivity$ListAdapter";
     public static final String TEXT_DETAIL_CELL = "org.telegram.ui.Cells.TextDetailCell";
-    public static final String NEKO_PROFILE_ID_VIEW = "org.telegram.ui.ProfileActivity$NekoIdView";
     public static final String TLRPC_USER_PROFILE_PHOTO = "org.telegram.tgnet.TLRPC$UserProfilePhoto";
     public static final String TLRPC_CHAT_PHOTO = "org.telegram.tgnet.TLRPC$ChatPhoto";
     public static final String LITE_MODE = "org.telegram.messenger.LiteMode";
@@ -151,6 +150,9 @@ public class ClassNames {
     public static final String TL_MESSAGES_TRANSLATE_RESULT = "org.telegram.tgnet.TLRPC$TL_messages_translateResult";
     public static final String TL_MESSAGES_TRANSLATE_RICH_MESSAGE = "org.telegram.tgnet.TLRPC$TL_messages_translateRichMessage";
     public static final String TL_MESSAGES_TRANSLATED_RICH_MESSAGE = "org.telegram.tgnet.TLRPC$TL_messages_translatedRichMessage";
+    public static final String TL_IV_RICH_MESSAGE = "org.telegram.tgnet.tl.TL_iv$RichMessage";
     public static final String TL_TEXT_WITH_ENTITIES = "org.telegram.tgnet.TLRPC$TL_textWithEntities";
     public static final String TL_ERROR = "org.telegram.tgnet.TLRPC$TL_error";
+    public static final String CHAT_PULLING_DOWN_DRAWABLE = "org.telegram.ui.ChatPullingDownDrawable";
+    public static final String CHAT_LAYOUT_MANAGER = "org.telegram.ui.ChatActivity$ChatLayoutManager";
 }
