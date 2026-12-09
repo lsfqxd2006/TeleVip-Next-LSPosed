@@ -59,6 +59,12 @@ public final class NativeFeatureRegistry {
         return map != null ? map.get(featureKey) : null;
     }
 
+    public static boolean hasAnyForClient(ClientManager.Client client) {
+        if (client == null) return false;
+        Map<String, NativeFeatureTarget> map = REGISTRY.get(client);
+        return map != null && !map.isEmpty();
+    }
+
     static Map<ClientManager.Client, Map<String, NativeFeatureTarget>> allEntries() {
         return Collections.unmodifiableMap(REGISTRY);
     }
@@ -654,7 +660,7 @@ public final class NativeFeatureRegistry {
     }
 
     // =========================================================================
-    // 7. Forkgram (org.forkgram.messenger)
+    // 7. Forkgram (org.forkgram.messenger, org.forkclient.messenger.beta, org.forkgram.classic)
     // =========================================================================
     private static void registerForkgramFamily() {
         final String forkSettings = "org.forkgram.messenger.ForkSettingsActivity";
@@ -684,7 +690,10 @@ public final class NativeFeatureRegistry {
                 .nativeConfig(NativeConfigBinding.sharedPrefsBool("mainconfig", "disableSlideToNextChannel", false))
                 .build());
 
-        registerShared(map, ClientManager.Client.forkgram);
+        registerShared(map,
+                ClientManager.Client.forkgram,
+                ClientManager.Client.forkgramBeta,
+                ClientManager.Client.ForkgramClassic);
     }
 
     // =========================================================================

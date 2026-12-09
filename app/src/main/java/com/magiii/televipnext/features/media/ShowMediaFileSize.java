@@ -16,6 +16,7 @@ import android.view.ViewGroup;
 import com.magiii.televipnext.Class.ClassLoad;
 import com.magiii.televipnext.Class.ClassNames;
 import com.magiii.televipnext.base.BaseMethodHook;
+import com.magiii.televipnext.hooks.MessageBubblePipeline;
 import com.magiii.televipnext.hooks.HMethod;
 import com.magiii.televipnext.logging.Logger;
 import com.magiii.televipnext.obfuscate.Obfuscate;
@@ -147,39 +148,22 @@ public class ShowMediaFileSize {
             Class<?> cellCls = ClassLoad.getClass(ClassNames.CHAT_MESSAGE_CELL);
             if (cellCls == null) return;
 
-            initOverlayHook(cellCls);
+            initOverlayHook();
             initDurationHook(cellCls);
         } catch (Throwable t) {
             Logger.e(t);
         }
     }
 
-    private static void initOverlayHook(Class<?> cellCls) {
-        String drawOverlaysName = Obfuscate.getMethodName("ChatMessageCell", "drawOverlays");
-        boolean hasDrawOverlays = drawOverlaysName != null
-                && ReflectHelper.findMethodExactIfExists(cellCls, drawOverlaysName, Canvas.class) != null;
-
-        String hookMethodName = hasDrawOverlays ? drawOverlaysName : "onDraw";
-        if (ReflectHelper.findMethodExactIfExists(cellCls, hookMethodName, Canvas.class) == null) {
-            return;
-        }
-
-        HMethod.hookMethod(cellCls, hookMethodName, Canvas.class, new BaseMethodHook() {
-            @Override
-            protected void afterMethod(MethodHookParam param) {
-                MediaFileSizeConfig.Config cfg = MediaFileSizeConfig.load();
-                if (!cfg.enabled) {
-                    return;
-                }
-                Object cell = param.thisObject;
-                if (!(cell instanceof View) || param.args == null || param.args.length == 0
-                        || !(param.args[0] instanceof Canvas)) {
-                    return;
-                }
-                try {
-                    drawBadge(cell, (Canvas) param.args[0], cfg);
-                } catch (Throwable ignored) {
-                }
+    private static void initOverlayHook() {
+        MessageBubblePipeline.registerOverlayDecorator((cell, canvas) -> {
+            MediaFileSizeConfig.Config cfg = MediaFileSizeConfig.load();
+            if (!cfg.enabled || cell == null || canvas == null) {
+                return;
+            }
+            try {
+                drawBadge(cell, canvas, cfg);
+            } catch (Throwable ignored) {
             }
         });
     }
@@ -222,10 +206,10 @@ public class ShowMediaFileSize {
             currentPositionField = findFieldWithFallback(cellCls, "ChatMessageCell", "currentPosition", "currentPosition");
             durationLayoutField = findFieldWithFallback(cellCls, "ChatMessageCell", "durationLayout", "durationLayout");
             timeWidthAudioField = findFieldWithFallback(cellCls, "ChatMessageCell", "timeWidthAudio", "timeWidthAudio");
-            infoLayoutField = ReflectHelper.findFieldIfExists(cellCls, "infoLayout");
-            videoInfoLayoutField = ReflectHelper.findFieldIfExists(cellCls, "videoInfoLayout");
-            autoPlayingMediaField = ReflectHelper.findFieldIfExists(cellCls, "autoPlayingMedia");
-            loadingProgressLayoutField = ReflectHelper.findFieldIfExists(cellCls, "loadingProgressLayout");
+            infoLayoutField = findFieldWithFallback(cellCls, "ChatMessageCell", "infoLayout", "infoLayout");
+            videoInfoLayoutField = findFieldWithFallback(cellCls, "ChatMessageCell", "videoInfoLayout", "videoInfoLayout");
+            autoPlayingMediaField = findFieldWithFallback(cellCls, "ChatMessageCell", "autoPlayingMedia", "autoPlayingMedia");
+            loadingProgressLayoutField = findFieldWithFallback(cellCls, "ChatMessageCell", "loadingProgressLayout", "loadingProgressLayout");
             shouldDrawTimeOnMediaMethod = findZeroArgMethod(cellCls, "shouldDrawTimeOnMedia", boolean.class);
             getBgBottomMethod = findZeroArgMethod(cellCls, "getBackgroundDrawableBottom", int.class);
 
@@ -518,25 +502,10 @@ public class ShowMediaFileSize {
         if (info.kind != KIND_VIDEO) {
             return false;
         }
-        try {
-            if (inAlbum) {
-                if (videoInfoLayoutField != null && videoInfoLayoutField.get(cell) != null) {
-                    return true;
-                }
-                if (loadingProgressLayoutField != null && loadingProgressLayoutField.get(cell) != null) {
-                    return true;
-                }
-                if (autoPlayingMediaField != null && autoPlayingMediaField.getBoolean(cell)) {
-                    return infoLayoutField == null || infoLayoutField.get(cell) != null;
-                }
-                return false;
-            }
-            if (infoLayoutField != null && videoInfoLayoutField != null) {
-                return infoLayoutField.get(cell) != null || videoInfoLayoutField.get(cell) != null;
-            }
-        } catch (Throwable ignored) {
-        }
-        return !inAlbum;
+        return MediaFileSizeConfig.hasTopLeftVideoOverlay(
+                cell, inAlbum,
+                videoInfoLayoutField, loadingProgressLayoutField,
+                autoPlayingMediaField, infoLayoutField);
     }
 
     private static boolean collidesWithSingleMediaTimePill(

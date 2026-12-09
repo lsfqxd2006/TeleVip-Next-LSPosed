@@ -1,11 +1,8 @@
 package com.magiii.televipnext.features.ui;
 
 import android.app.Activity;
-import android.graphics.Canvas;
-import android.graphics.Paint;
 import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
-import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
@@ -16,6 +13,7 @@ import com.magiii.televipnext.Configs.ConfigManager;
 import com.magiii.televipnext.Configs.ConfigPreferences;
 import com.magiii.televipnext.application.AndroidUtilities;
 import com.magiii.televipnext.base.BaseMethodHook;
+import com.magiii.televipnext.hooks.MessageBubblePipeline;
 import com.magiii.televipnext.hooks.HMethod;
 import com.magiii.televipnext.language.Keys;
 import com.magiii.televipnext.logging.Logger;
@@ -106,6 +104,8 @@ public class LiquidGlass {
 
     private static volatile boolean loaded;
     private static volatile int configGeneration = 1;
+    private static volatile int startupRefreshedGen = 0;
+    private static volatile int lastResumedActivityGen = 0;
     private static final AtomicBoolean refreshScheduled = new AtomicBoolean(false);
 
     private static final Map<Object, Boolean> PATCHED_SHADERS =
@@ -116,9 +116,10 @@ public class LiquidGlass {
             Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<Object, Integer> BBD_APPLIED_GEN =
             Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<Object, Integer> FRAGMENT_APPLIED_GEN =
+            Collections.synchronizedMap(new WeakHashMap<>());
 
     private static final ThreadLocal<Boolean> IN_SHADER_VALIDATION = new ThreadLocal<>();
-    private static final ThreadLocal<Boolean> IN_BUBBLE_DRAW = new ThreadLocal<>();
     private static volatile int shaderPatchSupport = 0; // 0 = unknown, 1 = supported, -1 = disabled
 
     // --- Pure-Java unit-testable optical & flag helpers ---
@@ -234,6 +235,19 @@ public class LiquidGlass {
             int chromatic, int bubbleOpacity, boolean expandAll) {
         return !expandAll
                 && detectActivePreset(opacity, intensity, thickness, refractIndex, chromatic, bubbleOpacity) == PRESET_DEFAULT;
+    }
+
+    public static boolean hasActiveOverride(int mode, boolean defaultTuning) {
+        return mode != MODE_DEFAULT || !defaultTuning;
+    }
+
+    public static boolean shouldRefreshOnResume(
+            boolean hasActiveOverride, Integer lastAppliedGen, int currentGen) {
+        if (currentGen <= 0) return false;
+        if (lastAppliedGen == null) {
+            return hasActiveOverride || currentGen > 1;
+        }
+        return lastAppliedGen != currentGen;
     }
 
     // --- Preferences accessors ---
@@ -455,7 +469,31 @@ public class LiquidGlass {
             loaded = true;
             installHooks();
         }
+        syncGlassEngineSettings();
         refreshAll();
+    }
+
+    public static void onLaunchActivityResumed(Activity act) {
+        if (!loaded || act == null) return;
+        try {
+            int gen = configGeneration;
+            Integer last = lastResumedActivityGen == 0 ? null : lastResumedActivityGen;
+            if (!shouldRefreshOnResume(hasActiveOverride(), last, gen)) {
+                return;
+            }
+            if (startupRefreshedGen == 0) {
+                gen = ++configGeneration;
+                startupRefreshedGen = gen;
+            }
+            lastResumedActivityGen = gen;
+            refreshAll(act);
+        } catch (Throwable t) {
+            Logger.e(t);
+        }
+    }
+
+    private static boolean hasActiveOverride() {
+        return hasActiveOverride(getMode(), isDefaultTuning());
     }
 
     private static void installHooks() {
@@ -466,6 +504,7 @@ public class LiquidGlass {
             String hookedEffect = hookLiquidGlassEffect();
             String hookedBbd = hookBlurredBackgroundDrawable();
             String hookedBubble = hookMessageDrawable();
+            int hookedFragments = hookFragmentResumes();
 
             Logger.w("LiquidGlass: hooks mode=" + getMode()
                     + " liteMode=" + hookedLiteMode
@@ -473,7 +512,58 @@ public class LiquidGlass {
                     + " shader=" + hookedShader
                     + " effect=" + hookedEffect
                     + " bbd=" + hookedBbd
-                    + " bubble=" + hookedBubble);
+                    + " bubble=" + hookedBubble
+                    + " fragments=" + hookedFragments);
+        } catch (Throwable t) {
+            Logger.e(t);
+        }
+    }
+
+    private static int hookFragmentResumes() {
+        String bfResume = Obfuscate.getMethodName("BaseFragment", "onResume");
+        String[] targets = {
+                ClassNames.MAIN_TABS_ACTIVITY,
+                ClassNames.DIALOGS_ACTIVITY,
+                ClassNames.BASE_FRAGMENT
+        };
+        List<Method> hooked = new ArrayList<>();
+        for (String clsName : targets) {
+            Class<?> cls = ClassLoad.getClass(clsName, Utils.classLoader, false);
+            if (cls == null) continue;
+            Method resumeM = ReflectHelper.findMethodInHierarchy(cls, bfResume);
+            if (resumeM == null && !"onResume".equals(bfResume)) {
+                resumeM = ReflectHelper.findMethodInHierarchy(cls, "onResume");
+            }
+            if (resumeM == null || Modifier.isStatic(resumeM.getModifiers()) || hooked.contains(resumeM)) {
+                continue;
+            }
+            hooked.add(resumeM);
+            resumeM.setAccessible(true);
+            HMethod.hookMethod(resumeM, new BaseMethodHook() {
+                @Override
+                protected void afterMethod(MethodHookParam param) {
+                    onFragmentResumed(param.thisObject);
+                }
+            });
+        }
+        return hooked.size();
+    }
+
+    private static void onFragmentResumed(Object fragment) {
+        if (!loaded || fragment == null) return;
+        try {
+            int gen = configGeneration;
+            Integer last = FRAGMENT_APPLIED_GEN.get(fragment);
+            if (!shouldRefreshOnResume(hasActiveOverride(), last, gen)) {
+                return;
+            }
+            if (startupRefreshedGen == 0) {
+                gen = ++configGeneration;
+                startupRefreshedGen = gen;
+            }
+            FRAGMENT_APPLIED_GEN.put(fragment, gen);
+            lastResumedActivityGen = gen;
+            refreshAll();
         } catch (Throwable t) {
             Logger.e(t);
         }
@@ -795,94 +885,13 @@ public class LiquidGlass {
     }
 
     private static String hookMessageDrawable() {
-        Class<?> mdCls = ClassLoad.getClass(ClassNames.MESSAGE_DRAWABLE, Utils.classLoader, false);
-        if (mdCls == null) return null;
-
-        String drawName = Obfuscate.getMethodName("MessageDrawable", "drawWithPaint");
-        Method drawMethod = findInstanceMethod(mdCls, drawName, "draw", Canvas.class, Paint.class);
-        if (drawMethod == null) {
-            Logger.w("LiquidGlass: MessageDrawable.draw(Canvas, Paint) not found on " + mdCls.getName());
-            return null;
-        }
-
-        String alphaFieldName = Obfuscate.getFieldName("MessageDrawable", "alpha");
-        Field alphaField = ReflectHelper.findFieldIfExists(mdCls, alphaFieldName);
-        if (alphaField == null && !"alpha".equals(alphaFieldName)) {
-            alphaField = ReflectHelper.findFieldIfExists(mdCls, "alpha");
-        }
-        if (alphaField != null && (Modifier.isStatic(alphaField.getModifiers()) || alphaField.getType() != int.class)) {
-            alphaField = null;
-        }
-        if (alphaField != null) {
-            alphaField.setAccessible(true);
-        }
-        final Field fAlpha = alphaField;
-
-        drawMethod.setAccessible(true);
-        HMethod.hookMethod(drawMethod, new BaseMethodHook() {
-            @Override
-            protected void beforeMethod(MethodHookParam param) {
-                if (Boolean.TRUE.equals(IN_BUBBLE_DRAW.get())) return;
-                int mode = getMode();
-                if (mode == MODE_OFF || mode == MODE_NO_BLUR) return;
-                int bubbleOpacity = getBubbleOpacity();
-                if (bubbleOpacity >= DEFAULT_BUBBLE_OPACITY) return;
-
-                boolean acquiredGuard = false;
-                Object target = param.thisObject;
-                if (target instanceof Drawable && fAlpha != null) {
-                    try {
-                        int origAlpha = fAlpha.getInt(target);
-                        int scaledAlpha = computeBubbleAlpha(origAlpha, bubbleOpacity);
-                        if (scaledAlpha != origAlpha) {
-                            IN_BUBBLE_DRAW.set(Boolean.TRUE);
-                            acquiredGuard = true;
-                            param.setObjectExtra("lgBubbleGuard", Boolean.TRUE);
-                            param.setObjectExtra("lgOrigBubbleAlpha", origAlpha);
-                            ((Drawable) target).setAlpha(scaledAlpha);
-                        }
-                    } catch (Throwable ignored) {
-                    }
-                }
-                if (param.args != null && param.args.length > 1 && param.args[1] instanceof Paint) {
-                    Paint paint = (Paint) param.args[1];
-                    int origPaintAlpha = paint.getAlpha();
-                    int scaledPaint = computeBubbleAlpha(origPaintAlpha, bubbleOpacity);
-                    if (scaledPaint != origPaintAlpha) {
-                        if (!acquiredGuard) {
-                            IN_BUBBLE_DRAW.set(Boolean.TRUE);
-                            acquiredGuard = true;
-                            param.setObjectExtra("lgBubbleGuard", Boolean.TRUE);
-                        }
-                        param.setObjectExtra("lgOrigPaintAlpha", origPaintAlpha);
-                        paint.setAlpha(scaledPaint);
-                    }
-                }
+        return MessageBubblePipeline.registerBubblePaintModifier(() -> {
+            int mode = getMode();
+            if (mode == MODE_OFF || mode == MODE_NO_BLUR) {
+                return DEFAULT_BUBBLE_OPACITY;
             }
-
-            @Override
-            protected void afterMethod(MethodHookParam param) {
-                if (!Boolean.TRUE.equals(param.getObjectExtra("lgBubbleGuard"))) {
-                    return;
-                }
-                try {
-                    Object origBubble = param.getObjectExtra("lgOrigBubbleAlpha");
-                    if (origBubble instanceof Integer && param.thisObject instanceof Drawable) {
-                        ((Drawable) param.thisObject).setAlpha((Integer) origBubble);
-                    }
-                    Object origPaint = param.getObjectExtra("lgOrigPaintAlpha");
-                    if (origPaint instanceof Integer && param.args != null
-                            && param.args.length > 1 && param.args[1] instanceof Paint) {
-                        ((Paint) param.args[1]).setAlpha((Integer) origPaint);
-                    }
-                } catch (Throwable ignored) {
-                } finally {
-                    IN_BUBBLE_DRAW.remove();
-                }
-            }
+            return getBubbleOpacity();
         });
-        return mdCls.getName() + "#" + drawMethod.getName()
-                + "(" + (fAlpha != null ? fAlpha.getName() : "noAlpha") + ")";
     }
 
     private static Method findStaticMethod(Class<?> cls, String resolvedName, String fallbackName, Class<?>... params) {
@@ -903,48 +912,62 @@ public class LiquidGlass {
         return (m != null && !Modifier.isStatic(m.getModifiers())) ? m : null;
     }
 
+    private static void syncGlassEngineSettings() {
+        try {
+            Class<?> glassEngineCls = ClassLoad.getClass(ClassNames.GLASS_ENGINE, Utils.classLoader, false);
+            if (glassEngineCls != null) {
+                Method getSettings = findStaticMethod(
+                        glassEngineCls,
+                        Obfuscate.getMethodName("GlassEngine", "getCurrentGlassSettings"),
+                        "getCurrentGlassSettings");
+                if (getSettings != null) {
+                    getSettings.setAccessible(true);
+                    getSettings.invoke(null);
+                }
+                // Bump glassSettingsGenerationId so BlurredBackgroundDrawable & GlassEngine re-record uniforms immediately.
+                String genFieldName = Obfuscate.getFieldName("GlassEngine", "glassSettingsGenerationId");
+                Field genField = ReflectHelper.findFieldIfExists(glassEngineCls, genFieldName);
+                if (genField == null && !"glassSettingsGenerationId".equals(genFieldName)) {
+                    genField = ReflectHelper.findFieldIfExists(glassEngineCls, "glassSettingsGenerationId");
+                }
+                if (genField != null && Modifier.isStatic(genField.getModifiers()) && genField.getType() == int.class) {
+                    genField.setAccessible(true);
+                    genField.setInt(null, genField.getInt(null) + 1);
+                }
+            }
+        } catch (Throwable t) {
+            Logger.e(t);
+        }
+    }
+
     public static void refreshAll() {
+        refreshAll(null);
+    }
+
+    private static void refreshAll(Activity targetActivity) {
         if (!refreshScheduled.compareAndSet(false, true)) {
             return;
         }
         AndroidUtilities.runOnUIThread(() -> {
             refreshScheduled.set(false);
-            try {
-                Class<?> glassEngineCls = ClassLoad.getClass(ClassNames.GLASS_ENGINE, Utils.classLoader, false);
-                if (glassEngineCls != null) {
-                    Method getSettings = findStaticMethod(
-                            glassEngineCls,
-                            Obfuscate.getMethodName("GlassEngine", "getCurrentGlassSettings"),
-                            "getCurrentGlassSettings");
-                    if (getSettings != null) {
-                        getSettings.setAccessible(true);
-                        getSettings.invoke(null);
-                    }
-                    // Bump glassSettingsGenerationId so BlurredBackgroundDrawable & GlassEngine re-record uniforms immediately.
-                    String genFieldName = Obfuscate.getFieldName("GlassEngine", "glassSettingsGenerationId");
-                    Field genField = ReflectHelper.findFieldIfExists(glassEngineCls, genFieldName);
-                    if (genField == null && !"glassSettingsGenerationId".equals(genFieldName)) {
-                        genField = ReflectHelper.findFieldIfExists(glassEngineCls, "glassSettingsGenerationId");
-                    }
-                    if (genField != null && Modifier.isStatic(genField.getModifiers()) && genField.getType() == int.class) {
-                        genField.setAccessible(true);
-                        genField.setInt(null, genField.getInt(null) + 1);
-                    }
-                }
-            } catch (Throwable t) {
-                Logger.e(t);
-            }
+            syncGlassEngineSettings();
 
             try {
-                Activity act = Utils.getCurrentActivity();
+                Activity act = targetActivity != null ? targetActivity : Utils.getCurrentActivity();
                 if (act != null && act.getWindow() != null) {
                     View decor = act.getWindow().getDecorView();
                     invalidateTree(decor);
-                    decor.postDelayed(() -> {
+                    decor.post(() -> {
                         if (decor.isAttachedToWindow()) {
                             invalidateTree(decor);
                         }
-                    }, 32L);
+                    });
+                    decor.postDelayed(() -> {
+                        if (decor.isAttachedToWindow()) {
+                            syncGlassEngineSettings();
+                            invalidateTree(decor);
+                        }
+                    }, 160L);
                 }
             } catch (Throwable t) {
                 Logger.e(t);

@@ -27,6 +27,7 @@ Take full control of Telegram — more privacy, fewer limits. Free and open-sour
 - **Show Deleted Messages & Centralized Vault** — independent per-account vault unifying deleted messages, edit history, and optional deleted media snapshots with remote wipe guard, customizable deleted badges (trash icon, label, deletion time, 5 color presets), bubble highlighting, in-chat Deletion Info & Jump-to-Message, ignore-own / ignore-bots / per-chat exclusions, chat shortcut, automatic cleanup, and `.zip` / `.json` Vault Backup & Restore (with account protection)
 - **Show Message ID** alongside timestamps (auto-hides temporary negative IDs while sending)
 - **Save Message Edit History** locally in the unified Vault with in-menu diff & history viewer
+- **Auto-Reveal Spoilers** — view spoiler-masked messages, captions, photos, videos, and notifications like normal messages while preserving compose previews, Hide Phone spoilers, View-Once/Stars media, and 18+ sensitive content filters
 - **Local Unlimited Pinned Chats** with automatic top-N cloud sync
 
 ### ⚡ Connections & Speed
@@ -74,7 +75,7 @@ Take full control of Telegram — more privacy, fewer limits. Free and open-sour
 
 ---
 
-## 📱 Supported Clients (19)
+## 📱 Supported Clients (21)
 
 ### Official Telegram (3)
 
@@ -84,14 +85,16 @@ Take full control of Telegram — more privacy, fewer limits. Free and open-sour
 | **Telegram** `Web` | `org.telegram.messenger.web` | Up to `v13.4.6` |
 | **Telegram** `Beta` | `org.telegram.messenger.beta` | Up to `v13.4.5` |
 
-### Third-Party Clients (16)
+### Third-Party Clients (18)
 
 | Client | Package | Tested |
 |---|---|---|
 | **Cherrygram** | `uz.unnarsx.cherrygram` | Up to `v13.2.2` |
 | **entinyGram** | `ua.entaytion.entinygram` | Up to `v13.4.0` |
 | **exteraGram** | `com.exteragram.messenger` | Up to `v13.2.2` |
-| **Forkgram** | `org.forkgram.messenger` | Up to `v13.4.5.0` |
+| **Forkgram** | `org.forkgram.messenger` | Up to `v13.2.3.0` |
+| **Forkgram** `Beta` | `org.forkclient.messenger.beta` | Up to `v13.4.7.0` |
+| **Forkgram Classic** | `org.forkgram.classic` | Up to `v13.3.1.0` |
 | **iMe** | `com.iMe.android` | Up to `v13.2.2` |
 | **iMe** `Web` | `com.iMe.android.web` | Up to `v13.2.2` |
 | **Mercurygram** | `it.belloworld.mercurygram` | Up to `v13.4.3.0.2` |
@@ -105,7 +108,7 @@ Take full control of Telegram — more privacy, fewer limits. Free and open-sour
 | **Turrit** | `org.telegram.group` | Up to `v1.9.0.5.0` |
 | **XPlus** | `com.xplus.messenger` | Up to `v13.3.2` |
 
-> Note: TeleVip Next automatically adapts to obfuscated and updated Telegram builds — keeping all 19 official and third-party clients working smoothly across updates.
+> Note: TeleVip Next automatically adapts to obfuscated and updated Telegram builds — keeping all 21 official and third-party clients working smoothly across updates.
 
 ---
 

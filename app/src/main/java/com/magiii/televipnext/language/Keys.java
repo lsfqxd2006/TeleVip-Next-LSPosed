@@ -119,6 +119,7 @@ public class Keys {
     public static final String DisableNumberRounding = "DisableNumberRounding";
     public static final String EditsHistory = "EditsHistory";
     public static final String SaveEditsHistory = "SaveEditsHistory";
+    public static final String RevealSpoilers = "RevealSpoilers";
     public static final String StoriesSettings = "StoriesSettings";
     public static final String MessagesSettings = "MessagesSettings";
     public static final String MediaSettings = "MediaSettings";
@@ -403,6 +404,10 @@ public class Keys {
     public static final String UpdateRestartAction = "UpdateRestartAction";
     public static final String UpdateSignatureMismatch = "UpdateSignatureMismatch";
     public static final String UpdateWhatsNew = "UpdateWhatsNew";
+    public static final String UpdateTranslateChangelog = "UpdateTranslateChangelog";
+    public static final String UpdateTranslatingChangelog = "UpdateTranslatingChangelog";
+    public static final String UpdateShowOriginalChangelog = "UpdateShowOriginalChangelog";
+    public static final String UpdateTranslateChangelogFailed = "UpdateTranslateChangelogFailed";
     public static final String UpdateAllowUnknownSources = "UpdateAllowUnknownSources";
     public static final String ProfileCreatedSelfHint = "ProfileCreatedSelfHint";
     public static final String ProfileCreatedOtherHint = "ProfileCreatedOtherHint";

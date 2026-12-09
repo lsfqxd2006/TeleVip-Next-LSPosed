@@ -603,6 +603,14 @@ public final class UiDesign {
         return new RippleDrawable(ColorStateList.valueOf(rippleColor), null, mask);
     }
 
+    public static int devBadgeTextColor(Palette p) {
+        return (p != null && p.light) ? Color.rgb(180, 83, 9) : Color.rgb(251, 191, 36);
+    }
+
+    public static int devBadgeBgColor(Palette p) {
+        return Color.argb((p != null && p.light) ? 34 : 44, 245, 158, 11);
+    }
+
     /**
      * Attaches a subtle tactile press-scale spring animation to a pill or circle button.
      */
@@ -1915,6 +1923,34 @@ public final class UiDesign {
                     stroke.setStrokeWidth(2.15f);
                     c.drawCircle(10.6f, 10.6f, 6.2f, stroke);
                     c.drawLine(15.1f, 15.1f, 19.6f, 19.6f, stroke);
+                }
+            };
+        }
+
+        public static Drawable translateIcon(int color) {
+            return new VectorDrawable24(color, false) {
+                @Override
+                protected void draw24(Canvas c, Paint fill, Paint stroke) {
+                    stroke.setStrokeWidth(1.9f);
+                    // Top-left stylized CJK translate glyph
+                    c.drawLine(8.1f, 3.6f, 8.1f, 5.8f, stroke);
+                    c.drawLine(3.4f, 5.8f, 12.8f, 5.8f, stroke);
+                    Path rightSweep = new Path();
+                    rightSweep.moveTo(10.9f, 5.8f);
+                    rightSweep.quadTo(9.4f, 10.6f, 4.2f, 13.6f);
+                    c.drawPath(rightSweep, stroke);
+                    Path leftSweep = new Path();
+                    leftSweep.moveTo(5.8f, 7.9f);
+                    leftSweep.quadTo(8.2f, 10.9f, 11.5f, 13.2f);
+                    c.drawPath(leftSweep, stroke);
+
+                    // Bottom-right Latin 'A'
+                    Path letterA = new Path();
+                    letterA.moveTo(12.8f, 20.2f);
+                    letterA.lineTo(16.7f, 10.4f);
+                    letterA.lineTo(20.6f, 20.2f);
+                    c.drawPath(letterA, stroke);
+                    c.drawLine(14.2f, 17.0f, 19.2f, 17.0f, stroke);
                 }
             };
         }

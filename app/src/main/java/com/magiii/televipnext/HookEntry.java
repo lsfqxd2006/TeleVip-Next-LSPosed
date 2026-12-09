@@ -10,6 +10,7 @@ import com.magiii.televipnext.Class.ClassNames;
 import com.magiii.televipnext.Clients.ClientManager;
 import com.magiii.televipnext.base.BaseMethodHook;
 import com.magiii.televipnext.features.other.DisableAppLogging;
+import com.magiii.televipnext.features.ui.LiquidGlass;
 import com.magiii.televipnext.hooks.HMethod;
 import com.magiii.televipnext.updater.UpdateManager;
 import com.magiii.televipnext.utils.Utils;
@@ -38,7 +39,9 @@ public final class HookEntry {
             @Override
             protected void afterMethod(MethodHookParam param) {
                 if (param.thisObject instanceof Application) {
-                    DisableAppLogging.initEarly((Application) param.thisObject);
+                    Application app = (Application) param.thisObject;
+                    DisableAppLogging.initEarly(app);
+                    UpdateManager.init(app);
                 }
             }
         });
@@ -46,7 +49,9 @@ public final class HookEntry {
         HMethod.hookMethod(ClassLoad.getClass(ClassNames.LAUNCH_ACTIVITY), "onCreate", Bundle.class, new BaseMethodHook() {
             @Override
             protected void beforeMethod(MethodHookParam param) {
-                Utils.setCurrentActivity((Activity) param.thisObject);
+                Activity act = (Activity) param.thisObject;
+                Utils.setCurrentActivity(act);
+                UpdateManager.init(act);
                 if (!isStart) {
                     TeleVip.startHook();
                     isStart = true;
@@ -63,6 +68,7 @@ public final class HookEntry {
                 if (launchCls != null && launchCls.isInstance(act)) {
                     Utils.setCurrentActivity(act);
                     if (isStart) {
+                        LiquidGlass.onLaunchActivityResumed(act);
                         UpdateManager.onTelegramResumed(act);
                     }
                 }
